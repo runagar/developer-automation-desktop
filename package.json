@@ -1,6 +1,6 @@
 {
   "name": "dad",
-  "version": "2.0.0",
+  "version": "2.0.1-dev",
   "desktopName": "dad.desktop",
   "description": "Developer Automation Desktop — atompunk dev environment",
   "main": "out/main/index.js",
