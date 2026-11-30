@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { PrSummary } from '../../main/types';
 import { addedCommentRow, useGitHubStore } from '../stores/githubStore';
 import { useEscape } from '../hooks/useEscape';
+import { useTopLayer } from './dropdown';
 
 interface Props {
   summary: PrSummary;
@@ -51,11 +52,16 @@ export default function ClosePrDialog({ summary, onClose }: Props): React.ReactE
     })();
   };
 
+  // Raised into the top layer: a dialog opened from inside a panel is
+  // otherwise confined to that panel's stacking context, under the TODO list.
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useTopLayer(overlayRef, { anchorToParent: false });
+
   // Escape backs out without closing, discarding any typed comment — identical to CANCEL.
   useEscape(true, onClose);
 
   return (
-    <div className="dialog-overlay" onMouseDown={onClose}>
+    <div ref={overlayRef} className="dialog-overlay" onMouseDown={onClose}>
       <div className="pr-merge-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <div className="pr-merge-dialog__title">CLOSE · #{summary.number}</div>
 

@@ -1,0 +1,23 @@
+/* =========================================================
+   TODO STATUS — short free text, edited in place
+   ========================================================= */
+
+.todo-status {
+  min-height: 1.5em;
+  color: var(--c-bright);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+
+.todo-status__input {
+  width: 100%;
+  font-family: var(--font);
+  font-size: inherit;
+  line-height: inherit;
+  color: var(--c-bright);
+  background: var(--c-bg);
+  border: 1px solid var(--c-bright);
+  padding: 0 3px;
+  outline: none;
+}

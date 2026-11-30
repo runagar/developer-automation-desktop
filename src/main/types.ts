@@ -100,6 +100,8 @@ export interface IpcApi {
   // Clipboard (uses Electron clipboard — no IPC round-trip needed)
   clipboardWrite: (text: string) => void;
   clipboardRead: () => string;
+  /** The clipboard as HTML, or '' — including HTML only the Wayland clipboard holds. */
+  clipboardReadHtml: () => Promise<string>;
 
   // Zoom
   setZoom: (factor: number) => void;
@@ -148,6 +150,15 @@ export interface IpcApi {
   notesGetTabs: (scope: { kind: string; id: string }) => Promise<any[]>;
   notesExportTab: (tabId: string) => Promise<boolean>;
   notesCopyRef: (tabId: string) => Promise<string>;
+
+  // TODO list
+  todosList: () => Promise<TodoTask[]>;
+  todosCreate: () => Promise<TodoTask>;
+  todosUpdate: (id: string, patch: TodoPatch) => Promise<void>;
+  todosReorder: (orderedIds: string[]) => Promise<void>;
+  /** Resolves to the archived task, or null when it was not open. */
+  todosResolve: (id: string, resolution: TodoResolution) => Promise<TodoTask | null>;
+  todosRemove: (id: string) => Promise<void>;
 
   // Credentials
   getCredentialStatus: () => Promise<CredentialStatusInfo[]>;
@@ -216,6 +227,30 @@ export interface IpcApi {
   // Auto-updater
   onUpdaterStatus: (cb: (status: { state: 'downloading' | 'ready' | 'installing' | 'manual'; version: string; command?: string }) => void) => () => void;
   updaterInstall: () => void;
+}
+
+export const TODO_STATUS_MAX = 50;
+
+export type TodoResolution = 'done' | 'abandoned';
+
+export interface TodoTask {
+  id: string;
+  status: string;
+  /** Markdown. */
+  description: string;
+  /** Raw values exactly as typed, e.g. `[text|https://…]`. */
+  refs: string[];
+  createdAt: string;
+  sortOrder: number;
+  /** `null` while the task is open. */
+  resolution: TodoResolution | null;
+  resolvedAt: string | null;
+}
+
+export interface TodoPatch {
+  status?: string;
+  description?: string;
+  refs?: string[];
 }
 
 export type AuthStateValue = 'no-credentials' | 'logged-in' | 'login-failed' | 'unavailable';

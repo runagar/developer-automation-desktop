@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useTopLayer } from './dropdown';
 import './TooltipLayer.css';
 
 /*
@@ -130,9 +131,19 @@ export default function TooltipLayer(): React.ReactElement | null {
   }, [shown]);
 
   if (!shown) return null;
+  return <Bubble bubbleRef={tooltipRef} text={shown.text} />;
+}
+
+/*
+ * Mounted per showing, so it enters the top layer each time it appears.
+ * Dropdowns and dialogs raised there would otherwise paint over it, hiding the
+ * tooltips of their own controls.
+ */
+function Bubble({ bubbleRef, text }: { bubbleRef: React.RefObject<HTMLDivElement>; text: string }): React.ReactElement {
+  useTopLayer(bubbleRef, { anchorToParent: false });
   return (
-    <div ref={tooltipRef} className="tooltip-layer" role="tooltip">
-      {shown.text}
+    <div ref={bubbleRef} className="tooltip-layer" role="tooltip">
+      {text}
     </div>
   );
 }

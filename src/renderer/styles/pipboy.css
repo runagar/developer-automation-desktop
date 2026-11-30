@@ -354,6 +354,57 @@
   background: var(--panel-bg);
 }
 
+/* Snapped grid preview shown while a panel is dragged or resized. Shared by
+   every grid that uses `usePanelDrag` — the tab workspaces and the TODO layer. */
+.panel-drag-shadow {
+  position: absolute;
+  border: 2px dashed var(--c-mid);
+  background: var(--c-panel);
+  opacity: 0.3;
+  pointer-events: none;
+  box-sizing: border-box;
+}
+
+/* --------------------------------------------------------------------------
+   Drag to reorder (`useDragReorder`)
+
+   The dragged row fades, a bright line marks the row it will land before, and
+   a floating ghost follows the pointer. Shared by the session list and the
+   TODO list so both reorder identically.
+   -------------------------------------------------------------------------- */
+
+.reorder-item--dragging {
+  opacity: 0.4;
+}
+.reorder-item--drop-target {
+  border-top: 2px solid var(--c-bright);
+}
+
+/* Drop-at-end zone, right after the last row. */
+.reorder-end {
+  list-style: none;
+  height: 4px;
+  flex-shrink: 0;
+}
+.reorder-end--active {
+  border-top: 2px solid var(--c-bright);
+}
+
+.drag-ghost {
+  position: fixed;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: var(--c-panel);
+  border: 1px solid var(--c-bright);
+  box-shadow: var(--glow);
+  pointer-events: none;
+  white-space: nowrap;
+  max-width: 220px;
+}
+
 /* --- Shared dialog overlay --- */
 .dialog-overlay {
   position: fixed;
@@ -505,7 +556,8 @@
    The single source of truth for how a code span looks. Use this class
    anywhere code is rendered outside markdown (labels, tables, help text);
    `.markdown-body code` applies the same declarations to generated markup,
-   and the Notes editor's CodeMirror `.cm-monospace` consumes the same tokens.
+   and the markdown editor's CodeMirror `.cm-monospace` (`.md-editor`) consumes
+   the same tokens.
    Never restyle a code span locally — change the tokens instead.
    -------------------------------------------------------------------------- */
 
@@ -517,6 +569,57 @@
   font-size: 0.95em;
   color: var(--c-code-fg);
   overflow-wrap: anywhere;
+}
+
+/* --------------------------------------------------------------------------
+   Markdown editor (`markdownEditorExtensions`)
+
+   Token styles for the CodeMirror markdown editor — the Notes panel and the
+   TODO list's descriptions. The container carries `md-editor`; sizing is left
+   to each consumer.
+   -------------------------------------------------------------------------- */
+
+.md-editor .cm-scroller {
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.md-editor .cm-content .cm-header-1 {
+  font-size: 1.3em;
+  font-weight: 700;
+  color: var(--c-bright);
+}
+.md-editor .cm-content .cm-header-2 {
+  font-size: 1.15em;
+  font-weight: 700;
+  color: var(--c-bright);
+}
+.md-editor .cm-content .cm-header-3 {
+  font-size: 1.05em;
+  font-weight: 700;
+  color: var(--c-bright);
+}
+.md-editor .cm-content .cm-strong {
+  font-weight: 700;
+  color: var(--c-bright);
+}
+.md-editor .cm-content .cm-emphasis {
+  font-style: italic;
+}
+.md-editor .cm-content .cm-monospace {
+  /* Same tokens as `.inline-code` — CodeMirror decorates its own spans, so the
+     declarations cannot simply be the shared class. */
+  background: var(--c-code-bg);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+.md-editor .cm-content .cm-link {
+  color: var(--c-bright);
+  text-decoration: underline;
+}
+.md-editor .cm-content .cm-url {
+  color: var(--c-mid);
 }
 
 /* --------------------------------------------------------------------------

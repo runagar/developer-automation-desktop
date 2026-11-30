@@ -86,6 +86,7 @@ const api: IpcApi = {
   // Clipboard (synchronous IPC — clipboard module is only available in main process)
   clipboardWrite: (text) => ipcRenderer.sendSync('clipboard:write', text),
   clipboardRead: () => ipcRenderer.sendSync('clipboard:read'),
+  clipboardReadHtml: () => ipcRenderer.invoke('clipboard:readHtml'),
 
   // Zoom (uses webFrame — no IPC round-trip needed)
   setZoom: (factor) => webFrame.setZoomFactor(factor),
@@ -166,6 +167,12 @@ const api: IpcApi = {
   notesGetTabs: (scope) => ipcRenderer.invoke('notes:getTabs', scope),
   notesExportTab: (tabId) => ipcRenderer.invoke('notes:exportTab', tabId),
   notesCopyRef: (tabId) => ipcRenderer.invoke('notes:copyRef', tabId),
+  todosList: () => ipcRenderer.invoke('todos:list'),
+  todosCreate: () => ipcRenderer.invoke('todos:create'),
+  todosUpdate: (id, patch) => ipcRenderer.invoke('todos:update', id, patch),
+  todosReorder: (orderedIds) => ipcRenderer.invoke('todos:reorder', orderedIds),
+  todosResolve: (id, resolution) => ipcRenderer.invoke('todos:resolve', id, resolution),
+  todosRemove: (id) => ipcRenderer.invoke('todos:remove', id),
 
   // Credentials
   getCredentialStatus: () => ipcRenderer.invoke('credentials:status'),

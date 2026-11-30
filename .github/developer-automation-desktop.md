@@ -20,8 +20,88 @@ The app supports **tool tabs** — each tab hosts its own tool with its own pane
 - Session lifecycle actions (`destroyLinkedPanels`, `switchDefaultPanels`) iterate **every** tab, so archiving a session cannot orphan panels in a tab that is not currently active. Interaction-driven actions (drag, resize, close, maximize) stay scoped to the tab they originate from, because only the visible tab is interactive.
 - The **Panel menu** sits in its own bar below the tab bar and is contextual — it is generated from the active tab's `panelTypes`, giving a visibility toggle per singleton plus the Notes submenu when `notes` is allowed.
 - The **Settings dropdown** sits at the right end of the tab bar (global, not per-tab).
+- The **TODO button** (`list-todo` icon) sits left of the first tab. It is not a tab: it toggles the app-wide TODO list (below) and never changes the active tab or takes the tab outline.
 
-**UI:** `ToolTabBar.tsx` renders the tab row. Active tab text is `--c-bright`; inactive tabs are `--c-mid` and brighten to `--c-bright` on hover. The tab bar has a `2px solid var(--c-bright)` bottom border; the active tab's bottom border matches the background colour to "cut into" the line (classic tab pattern).
+**UI:** `ToolTabBar.tsx` renders the tab row. Active tab text is `--c-bright`; inactive tabs are `--c-mid` and brighten to `--c-bright` on hover. The tab bar has a `2px solid var(--c-bright)` bottom border; the active tab's bottom border matches the background colour to "cut into" the line (classic tab pattern). The TODO button follows the inactive-tab look, and stays `--c-bright` with a small glow while the list is open.
+
+### TODO list (29)
+An app-wide task list that floats above whichever tab is active. Open tasks can be prioritised, then resolved (`Done`) or archived (`Abandoned`); every task has a status, a markdown description and a list of external references.
+
+**An overlay, not a layout panel.** It is deliberately **not a `PanelType`** and is in no tab's `DashboardState`: one panel, one geometry, shared by every tab. `TodoLayer` is rendered once by `App`, inside `.app-body` after the workspaces. It is `position: absolute; inset: 0` (the same box as the active workspace, so placements mean the same grid cells), `z-index: 10000` (above a dragged panel's 9999) and `pointer-events: none`, with only the panel itself taking the pointer.
+- **Panel machinery:**
+  - It reuses `WorkspacePanel` (`closable={false}`, so there is no `✕`) and `usePanelDrag`, so it moves, resizes and snaps exactly like a grid panel.
+  - Lock follows the **active** tab: it blocks moving and resizing, but never opening or closing.
+  - Maximize is `toggleFullGrid`, not `computeMaximize`. A panel alone in its layer would otherwise "expand into empty space" to the full grid without recording `preMaximizePlacement`, and double-click could never restore it.
+- **Geometry** lives in `layoutStore.todoPanel` and is persisted to its own key, `dad-todo-panel`, validated by `validateTodoPanel`. The default is `TODO_DEFAULT_PLACEMENT` (`x3 y2 w18 h20`). The per-tab blobs are validated per tab, so they cannot hold app-wide geometry. `open` is never persisted: the list always starts closed.
+- **Keyboard:** it is not in the `PANELS` menu or the Ctrl+Tab cycle. Plain Tab still wraps inside it, because the active `Workspace`'s window-level handler scopes by `closest('[data-panel-id]')`, not by its own root. Opening moves focus into the panel.
+
+**Closing.** Three ways, chosen so that no single press can trigger two of them:
+- **The button** (`data-todo-toggle`) toggles.
+- **Escape** closes the list, but only if no field inside it used the key. A field marks it with `defaultPrevented`, and the handler also ignores Escape from an editable target.
+- **A press anywhere outside the panel** closes it, through a capture-phase `pointerdown` on `document` that is registered only while the list is open:
+  - Capture and `pointerdown` are both required. A panel header starting a drag calls `preventDefault` on `pointerdown`, which cancels the compatibility `mousedown`, and the session list stops propagation.
+  - The TODO button is skipped, so its click stays the only toggle. Closing on the press as well would make that click reopen the list.
+  - The layer itself never takes the pointer, so "inside" means the panel.
+  - A field still being edited is blurred first, so it confirms through its normal path.
+  - A press on another tab therefore closes the list too.
+
+**Stacking.** `.app-body` is `isolation: isolate`, so the layer's z-index competes only inside the workspace area. It stays below the CRT overlays (9998–10001), the tab bar and app-level dialogs. Dialogs opened from inside a panel would otherwise be confined to that panel's stacking context, under the list, so they are raised into the top layer (see *Menus and the top layer*).
+
+**Storage.** A `todo_tasks` table in `sessions.db`, owned by `TodoManager` (`src/main/todos.ts`) on the notes DB handle and exposed over `todos:*` IPC.
+- **Columns:** `id`, `status`, `description` (markdown), `refs` (a JSON array of raw strings, exactly as typed), `created_at`, `sort_order`, `resolution` (`done`/`abandoned`; `NULL` means open) and `resolved_at`.
+- **New tasks:** take `MIN(open sort_order) - 1`, so they land on top without rewriting other rows. `reorder` renumbers the open tasks `1..n`, and touches open rows only.
+- **Validation:** `resolve` only acts on an open task. Status is capped at `TODO_STATUS_MAX` (50, in `types.ts`, so the renderer's `maxLength` shares it) on the main side as well. A corrupt `refs` cell reads as `[]` rather than hiding the task.
+- **`todoStore`:** writes are optimistic, and a failed IPC write re-reads the database rather than leaving the list disagreeing with it.
+  - `openTasks` (by `sort_order`) and `archivedTasks` (by `resolvedAt` descending, so same-day tasks are newest first) are pure helpers.
+  - `editRequest` asks a new task's description to open in edit mode.
+  - Section collapse state is in `dad-todo-sections`: OPEN expanded and ARCHIVED collapsed by default.
+
+**Layout (`TodoPane`, `TodoRow`).**
+- **Sections:** `NEW TASK` and the OPEN section scroll together on both axes. ARCHIVED is pinned to the bottom like `ARCHIVED SESSIONS`: collapsed it is just its header, and expanded it grows upwards to at most half the panel, with its own scroll area. Both use `CollapsibleSection`.
+- **Column widths** are CSS custom properties on `.todo-pane__table`, shared by the heading row and every `TodoRow`.
+  - They are in `ch` at the description's 13 px, so the description's 50-character minimum means its own characters.
+  - `.todo-pane__content { min-width: min-content }` makes a narrow panel scroll sideways instead of squeezing that minimum.
+  - The description must stay `overflow-wrap: anywhere`, or a long URL would raise its min-content width past 50ch.
+- **Hover buttons:**
+  - Move-to-top/bottom (`LayersArrowUp`/`LayersArrowDown`) sit on the left, each in a fixed slot so a lone one still lines up.
+  - Resolve/Archive/Remove (`SquareCheck`/`SquareX`/`Trash`) sit right after the last column, in a slot that is `position: sticky; right: 0`. When the row is wider than the panel, that slot pins to the visible edge over the columns beneath until scrolling makes room. Every cell repaints the row colour (`background: inherit`), so the slot is opaque.
+  - Every hover button hands focus to the panel on `mousedown` (`focusOwningPanel`). The buttons unmount as they are clicked, and the hand-off also confirms a field still being edited.
+- **Remove** swaps the three buttons for the `[✓]`/`[✕]` pair of `DropdownDeletableItem`. `useDismiss` on the slot cancels it on an outside press or Escape, and only one task can be confirming at a time.
+- **Reordering** uses `useDragReorder`, exactly as the session list does, restricted to OPEN (`.todo-pane__open`). Links and anything `contenteditable="true"` never start a drag.
+
+**Fields.** Blur is the single commit path. Enter (Status, References) and Escape hand focus back to the panel, which blurs the field, so a second Escape closes the list. Editing starts on `click`, not `mousedown`, so a press that turns into a drag never starts an edit, and `isGesture()` suppresses the click that follows a drop.
+- **Status:** an `<input maxLength={TODO_STATUS_MAX}>`; it may be left empty.
+- **Description:** one CodeMirror per row, built from `markdownEditorExtensions()`, so it is exactly the Notes editor. A `Compartment` switches it between read-only and editable.
+  - **Read-only:**
+    - The editor takes no pointer events. The wrapper takes the click and `posAtCoords` puts the caret where the user clicked, and CodeMirror never starts a selection during a drag.
+    - It is clamped to 4 × `defaultLineHeight` unless hovered or editing, with a `…` while clipped.
+    - It renders each `[text|http(s) address]` as its linked text (`utils/inlineLinks.ts`). That link opts back into pointer events and stops the click, so it opens instead of starting an edit.
+  - **Editing:**
+    - It autosaves 500 ms after typing stops.
+    - Blur and unmount flush the save.
+    - It shows the raw syntax.
+- **External References:** chips (`state-chip--neutral`), labelled by `parseRef`:
+  - Rules:
+    - An `http(s)` address is a link.
+    - `[text|address]` shows `text`; the address follows the **last** `|`, because page titles contain pipes.
+    - Any `…/browse/<KEY>` address shows the key.
+    - A bare key matching `JIRA_KEY_PATTERN` links to `JIRA_BROWSE_URL`.
+  - Chips are capped at `100% - 4ch`, so there is always a click target beside a long one. Without the cap, a column of link chips would leave nothing to click but links.
+  - Editing is a small CodeMirror driven by `referencesEditor` (`utils/todoRefsEditor.ts`). Finished values are chip widgets, held as **explicit ranges in a `StateField`** and registered as `atomicRanges`, so the arrow keys, Backspace and Delete treat a chip as one unit with no custom key handling.
+  - Stored values are never re-parsed. Only text typed between chips goes through `refSegments`, where a comma or line break outside `[ … ]` finishes a value. Re-deriving every chip from the text would let a stored value with an unclosed `[` swallow the values after it.
+
+**Pasting links (`utils/linkPaste.ts`).** Edge copies a link as `<a href="…">page title</a>`, with only the bare address as plain text. Pasting such a link into Description or References inserts `[title|address]`.
+- **Where the title comes from:** DAD runs under XWayland, and WSLg bridges the Windows clipboard's HTML to Wayland clients only: Electron sees the plain address alone. So when the paste event carries no HTML, `clipboard:readHtml` (`src/main/clipboardHtml.ts`) tries `clipboard.readHTML()` and then `wl-paste --type text/html`, with a 1 s timeout. A missing `wl-paste` means no HTML.
+- **When it applies:** `pastedLink` uses the HTML only when it is exactly one anchor to the address being pasted, which also guards against stale clipboard HTML. The title is reduced to one line, with `[` `]` turned into `(` `)`. Anything else pastes normally.
+- **Timing:** the text lands a moment after the paste. If the document changed in the meantime, it is inserted at the current selection.
+
+**Built from shared pieces** extracted for this feature:
+- `usePanelDrag` (from `Workspace`) and `computeMaximize` (from `layoutStore` and `Workspace`).
+- `useDragReorder` and `moveBefore` (from `SessionList`).
+- `CollapsibleSection` (from the PR list).
+- `markdownEditorExtensions` and `.md-editor` (from `NotesPane`).
+- `absoluteDate`, `focusOwningPanel`, `JIRA_KEY_PATTERN` (now in `src/main/jiraKeys.ts`).
+- `.drag-ghost`, `.reorder-*` and `.panel-drag-shadow` in `pipboy.css`.
 
 ### Rest Room tab
 The REST tooling tab. It is session-unbound — it has no Sessions panel and no notion of an active session. It hosts three singleton panels, laid out left-to-right in pipeline order, plus Notes:
@@ -140,7 +220,7 @@ Three lists: `CREATED`, `REVIEWING` and `OTHER`. The first two are searched acro
 - Each row carries the **branch pair** (`<head> → <base>`) on its own line between the repository reference and the badges. It is rendered by the shared `BranchPair` component so it cannot drift from the viewer's, and it shrinks and ellipsises rather than squeezing its neighbours (branch names are long and the panel is six columns wide). `syncListRow` mirrors it from the viewer's summary, so retargeting a base updates the row without a list refresh.
 - Reviewer chips pair a glyph with the login. Text glyphs are used where `Roboto Mono` has one; `COMMENTED` uses a lucide icon because the speech-balloon emoji is outside the font and rendered as a tofu box.
 - Refreshed by the auto-refresh loop below, and on demand. One in-flight guard stops focus storms stacking requests.
-- **Section headers are a flex row, not a button**: a toggle button plus an optional action slot (`OTHER`'s `+ TRACK PR`). A button cannot contain a button, and the action must work whether the section is open or collapsed. Collapse state is held by the pane, memory-only, so adding a PR can expand `OTHER`.
+- **Section headers are a flex row, not a button**: a toggle button plus an optional action slot (`OTHER`'s `+ TRACK PR`). A button cannot contain a button, and the action must work whether the section is open or collapsed. Collapse state is held by the pane, memory-only, so adding a PR can expand `OTHER`. The header is the shared `CollapsibleSection` component (`collapsible-section__*`), also used by the TODO list; the action button takes `collapsible-section__action`.
 - **Right-click a row → `Copy link to GitHub`** (`PrContextMenu`, shared with the viewer title). Each `Row` owns its menu state and renders the menu as a sibling of the row button, which cannot contain it. The minimal `OTHER` rows (not loaded yet, or unavailable) have no `url` and so no menu.
 
 ### OTHER section and the Track Pull Request dialog (GIT4)
@@ -317,7 +397,7 @@ On startup, a full-viewport splash screen displays a DAD joke:
 - New OpenCode sessions appear immediately while their runtime boots in the background. Panel attachment waits for the shared bootstrap; failures are logged and mark the row dead for retry.
 - Until its tmux client is attached, a terminal panel covers the xterm with a spinner naming what it is waiting for. The main process reports OpenCode bootstrap progress on `session:startupPhase` (`server` → `migrate-history` (first start after the OpenCode 2 upgrade only) → `create-conversation` / `load-conversation` → `tui`, then `null` when ready or failed), held per session in `sessionStore.startupPhases`; with no phase known the overlay reads `ATTACHING TERMINAL`. It fades in only after 250 ms, so an attach that completes almost at once (Copilot, an already-running runtime) never flashes it.
 - Switch between sessions from the Sessions panel (click, or focus the panel and use **Tab**).
-- **Reorder sessions** by dragging them up/down in the list. A floating ghost follows the cursor; a bright line indicates the drop position. Order persists to the DB (`sort_order` column).
+- **Reorder sessions** by dragging them up/down in the list. A floating ghost follows the cursor; a bright line indicates the drop position. Order persists to the DB (`sort_order` column). The gesture is the shared `useDragReorder` hook (`hooks/useDragReorder.ts`, also used by the TODO list) with the pure `moveBefore` (`utils/reorder.ts`); its `isGesture()` keeps the click and focus that end a drag from also selecting the row under the pointer. The ghost, drop line and faded row are `.drag-ghost` / `.reorder-*` in `pipboy.css`.
 - Rename any session by right-clicking it → **Session** → **Rename**.
 - Archive a session to move it to a collapsible archived section. The agent stays loaded (**WARM**) for 30 minutes, then unloads (**COLD**) to free its memory — about 350 MB for Copilot, and about 500 MB for an OpenCode 2 session (server ≈ 300 MB plus TUI ≈ 200 MB, measured on a long conversation); restoring a cold session resumes the full conversation, just a few seconds slower.
 - Restore an archived session to bring it back to the active list and reattach to the running tmux session.
@@ -382,6 +462,7 @@ The main workspace is a **24×24 virtual grid** of draggable, resizable panels. 
 - The maximize/restore transition uses the same 150ms ease-out snap animation as drag/resize.
 - Interactive elements in the sub-header (buttons, inputs, rename labels) do NOT trigger maximize on double-click.
 
+- **The drag/resize/snap/maximize engine is `usePanelDrag` (`dashboard/usePanelDrag.ts`)**, parameterised by the grid container and the store callbacks, so `Workspace` and the TODO layer share it. The maximize decision (restore → grow into empty space → overlay the full grid) is the pure `computeMaximize` in `layout.ts`, used both for the animation target and by `layoutStore.maximizePanel`. Its shadow is `.panel-drag-shadow` in `pipboy.css`.
 - **Drag** a panel by its header to move it. The panel follows the pointer smoothly at pixel level; a dashed shadow outline snaps to the nearest grid position beneath it, previewing the drop target. On release, the panel slides into the grid position with a brief ease-out animation. A 4 px dead zone prevents accidental drags when clicking the header to focus. Pointer events are captured via `setPointerCapture` on the header/handle element (no `window`-level listeners).
 - **Resize** from any of 8 edge/corner handles (minimum 2×3 cells). Same smooth-drag + shadow + snap-animation behaviour as move. The panel body stays at its original grid size during the resize drag and reflows only on release.
 - **Z-order:** clicking or dragging a panel brings it to the front; panels may overlap.
@@ -631,7 +712,7 @@ The Notes panel is a tabbed inline markdown editor using CodeMirror 6. It can be
 - Renaming persists to both the layout store (localStorage) and the DB (`notes:renamePanel` IPC channel).
 
 **Editor:**
-- CodeMirror 6 with `@codemirror/lang-markdown` and `@codemirror/language-data` (fenced code block highlighting).
+- CodeMirror 6 with `@codemirror/lang-markdown` and `@codemirror/language-data` (fenced code block highlighting). How markdown looks and edits is `markdownEditorExtensions()` (`utils/markdownEditor.ts`), with its token styles under `.md-editor` in `pipboy.css`; the TODO list's descriptions use the same pair, so the two can never drift. `NotesPane` adds only its own sizing, autosave, Alt+←/→ and Ctrl+Tab passthrough.
 - Text soft-wraps to the panel width. `utils/notesWrapping.ts` aligns continuation lines with the line's leading spaces or tabs using visible-line decorations; saved content is unchanged.
 - Inline markdown syntax highlighting reads theme colours from CSS custom properties (`--c-bright`, `--c-inline-code`, `--c-blockquote`, `--c-md-marker`) at editor creation time.
 - Autosave: content is written to disk after 500ms of inactivity (debounced).
@@ -790,7 +871,7 @@ Scans the default working directory root one level deep and offers every directo
 
 **Disabled buttons:** `.btn:disabled` in `pipboy.css` provides the greyed-out state app-wide — don't redefine it per component. A `title` on a disabled button does **not** produce a tooltip (disabled elements swallow mouse events); put the explanatory `title` on a wrapping `<span>` instead.
 
-**Tooltips:** keep using plain `title` attributes — `TooltipLayer` (mounted once at the end of `App`) takes them over app-wide. Chromium draws native tooltips as separate OS windows that linger after the pointer leaves, under WSLg long enough for two to be on screen at once, and a page cannot shorten that. So while an element is hovered its `title` is held by the layer and removed from the DOM (no native tooltip can open), a styled tooltip appears after 500 ms near the cursor, and the `title` is put back the moment the pointer leaves. Moving straight to another titled element shows it at once; a click, wheel or key press hides it until the pointer leaves. It listens to **pointer** events because those still reach a disabled control, which keeps the wrapping-`<span>` pattern above working. A `MutationObserver` re-captures a `title` React rewrites mid-hover (the diff header's viewed toggle), so the new text is what comes back. Mark an ellipsised element `data-tooltip-overflow` to show its titled ancestor's tooltip **only while that text is cut off** — the PR diff file tree does this.
+**Tooltips:** keep using plain `title` attributes — `TooltipLayer` (mounted once at the end of `App`) takes them over app-wide. Its bubble is raised into the top layer each time it shows (`.tooltip-layer[popover]` resets the UA popover insets), because top-layer menus and dialogs would otherwise paint over the tooltips of their own controls. Chromium draws native tooltips as separate OS windows that linger after the pointer leaves, under WSLg long enough for two to be on screen at once, and a page cannot shorten that. So while an element is hovered its `title` is held by the layer and removed from the DOM (no native tooltip can open), a styled tooltip appears after 500 ms near the cursor, and the `title` is put back the moment the pointer leaves. Moving straight to another titled element shows it at once; a click, wheel or key press hides it until the pointer leaves. It listens to **pointer** events because those still reach a disabled control, which keeps the wrapping-`<span>` pattern above working. A `MutationObserver` re-captures a `title` React rewrites mid-hover (the diff header's viewed toggle), so the new text is what comes back. Mark an ellipsised element `data-tooltip-overflow` to show its titled ancestor's tooltip **only while that text is cut off** — the PR diff file tree does this.
 
 ---
 
@@ -822,6 +903,9 @@ Main process
 ├── workspaceDiscovery.ts  one-level directory scan for undiscovered workspaces
 ├── workspaceKeys.ts     pure key abbreviation/normalisation/uniquing (no node imports, unit-tested)
 ├── NotesManager         SQLite + filesystem notes storage (panels, tabs, markdown files)
+├── TodoManager          SQLite `todo_tasks` storage for the TODO list (todos.ts)
+├── clipboardHtml.ts     clipboard HTML, falling back to `wl-paste` (WSLg only bridges HTML to Wayland clients)
+├── jiraKeys.ts          pure JIRA_KEY_PATTERN shared with the renderer
 ├── StatePoller          tmux capture-pane polling + state detection
 ├── tmux.ts              tmux CLI wrapper (create/kill/capture for both terminal + shell sessions)
 ├── termColors.ts        answers copilot's OSC 10/11 startup colour query so sessions pick the right theme
@@ -852,16 +936,24 @@ Renderer process
 │   ├── restStore.ts     API Picker navigation + favorites + REST Crafter state, method override, selection carry-over, draft
 │   ├── restCraft.ts     pure request composition: header/parameter rows, path substitution, query string
 │   ├── githubStore.ts   PR lists/detail/diff, generation-guarded reads, background refresh + poll ticks, drafts, edit sessions
+│   ├── todoStore.ts     TODO tasks (optimistic, resync on failure), open/archived ordering, section collapse, new-task edit request
 │   └── responseTree.ts  pure JSON tree flattening + content-type classification for the Response panel
 ├── hooks/
 │   ├── useXterm.ts      shared xterm creation/fit/theme/addons/keys (fitAndMeasure returns null when unlaid-out)
 │   ├── useTabPolling.ts interval + on-activation ticks, gated on activeTab AND window focus (GIT3 auto-refresh)
+│   ├── useDragReorder.ts pointer drag-to-reorder for vertical lists (sessions, TODO tasks)
 │   └── useDiffSyntax.ts lazily loads a file's grammar and memoizes its diff highlighting (utils/diffSyntax.ts)
 ├── dashboard/           grid layout system (framework-agnostic)
 │   ├── layout.ts        24×24 grid math, PanelInstance types, ToolTabDef (panelTypes + defaultInstances), spawn placement algorithm
-│   ├── layout.test.ts   unit tests for tab definitions, defaultState and validateState
-│   └── usePanelFocus.ts intra-panel Tab wrapping (supplemented by Workspace capture handler)
-├── ToolTabBar           tool tab row: tab switching + LoginButton + SettingsMenu (global)
+│   ├── layout.test.ts   unit tests for tab definitions, defaultState, validateState, computeMaximize, TODO geometry
+│   ├── usePanelDrag.ts  grid drag/resize/snap/maximize engine shared by Workspace and TodoLayer
+│   └── usePanelFocus.ts intra-panel Tab wrapping (supplemented by Workspace capture handler) + focusOwningPanel
+├── ToolTabBar           tool tab row: TODO button + tab switching + LoginButton + SettingsMenu (global)
+├── TodoLayer            app-wide TODO overlay: panel chrome, drag/resize, Escape and outside-press close
+├── TodoPane             NEW TASK, OPEN table, bottom-pinned ARCHIVED, drag-reorder ghost
+├── TodoRow              one task: move buttons, cells, sticky action slot, remove confirmation
+├── TodoStatus / TodoDescription / TodoReferences   the task's editable cells
+├── CollapsibleSection   `LABEL (n)` collapsible header + optional action (PR list, TODO list)
 ├── LoginButton          Nykredit auth control: tri-state indicator + login dialog trigger
 ├── LoginDialog          initials/password entry with its own Tab focus trap
 ├── SplashScreen         startup splash overlay with DAD jokes + first-launch detection
@@ -963,7 +1055,7 @@ The interface is themed after the Fallout Pip-Boy terminal aesthetic:
 
 The hook is applied automatically by the shared `<Dropdown>` component, so anything built on it is already correct. Menus with bespoke markup must call it directly — `RestCrafterPane`'s local `Menu` component is the example to copy.
 
-**The same applies to a modal dialog rendered from inside a panel.** `TrackPrDialog` raises its `.dialog-overlay` with `useTopLayer(ref, { anchorToParent: false })`, and `.dialog-overlay[popover]` in `pipboy.css` resets the UA popover defaults so it still covers the window. Because a popover keeps its DOM position, the dialog stays inside the panel for focus purposes. It therefore marks itself `data-focus-trap`, which the Workspace Tab handler skips, and runs its own Tab cycle. Dialogs rendered from `App` level, outside every panel, need neither.
+**The same applies to a modal dialog rendered from inside a panel.** Before the TODO list such dialogs only appeared on top because clicking a panel brings it to front; the always-on-top TODO layer would cover them. So every panel-hosted dialog — `TrackPrDialog`, `ConfirmDialog`, `ClosePrDialog`, `MergeDialog`, `SubmitReviewDialog` — raises its `.dialog-overlay` with `useTopLayer(ref, { anchorToParent: false })`, and `.dialog-overlay[popover]` in `pipboy.css` resets the UA popover defaults so it still covers the window. Because a popover keeps its DOM position, the dialog stays inside the panel for focus purposes. It therefore marks itself `data-focus-trap`, which the Workspace Tab handler skips, and runs its own Tab cycle. Dialogs rendered from `App` level, outside every panel, need neither.
 
 Two properties keep it safe to retrofit onto existing menus:
 - `popover="manual"` (never `"auto"`) adds no light-dismiss and no Esc handling, so each menu keeps the open/close logic it already had.
@@ -1002,7 +1094,7 @@ Requires Chromium 114+ (Popover API) and 125+ (anchor positioning); Electron 33 
 Two selection modes coexist because the Copilot CLI uses Ink, which enables terminal mouse tracking:
 
 - **Normal click+drag** — handled by the CLI's own Ink-based selection. The CLI copies to clipboard via `xclip` (must be installed: `sudo apt-get install xclip`). Our code does not intercept this.
-- **Shift+click+drag** — bypasses mouse tracking and creates a real xterm text selection. Ctrl+C/X copies via Electron's `clipboard` module through synchronous IPC (`clipboard:write` / `clipboard:read` in `ipc/credentials.ts`, bound in `preload.ts`).
+- **Shift+click+drag** — bypasses mouse tracking and creates a real xterm text selection. Ctrl+C/X copies via Electron's `clipboard` module through synchronous IPC (`clipboard:write` / `clipboard:read` in `ipc/credentials.ts`, bound in `preload.ts`). `clipboard:readHtml` is the async exception: it may shell out to `wl-paste` (see the TODO list's link pasting).
 - **Shift+Arrow** — keyboard selection, creates an xterm selection via `term.select()`. Same copy mechanism as Shift+click.
 
 OSC 52 clipboard-write sequences from CLI applications are intercepted in the PTY data handler and forwarded to Electron's clipboard API.
@@ -1048,7 +1140,7 @@ Session data is stored at:
 ```
 $XDG_CONFIG_HOME/dad/sessions.db
 ```
-On WSLg this resolves to `~/.config/dad/dad/sessions.db`. The directory is created automatically on first launch.
+On WSLg this resolves to `~/.config/dad/dad/sessions.db`. The directory is created automatically on first launch. Besides sessions it holds the notes metadata (`notes_panels`, `notes_tabs`) and the TODO list (`todo_tasks`).
 
 Two credential-related files live alongside it, both at mode `0600`:
 ```

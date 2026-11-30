@@ -16,3 +16,11 @@
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+
+/* Raised into the top layer while shown; undo the UA `[popover]` defaults,
+   which would otherwise centre it between `inset: 0` edges. */
+.tooltip-layer[popover] {
+  inset: auto;
+  margin: 0;
+  overflow: visible;
+}

@@ -10,6 +10,17 @@ const FOCUSABLE_SELECTOR = [
 ].join(', ');
 
 /**
+ * Hand focus back to the panel containing `el`, so a field can leave edit mode
+ * by blurring without dropping focus out of the panel (and out of its Tab
+ * wrapping). Blurs the active element when `el` is in no panel.
+ */
+export function focusOwningPanel(el: Element): void {
+  const panel = el.closest<HTMLElement>('[data-panel-id]');
+  if (panel) panel.focus();
+  else (document.activeElement as HTMLElement | null)?.blur();
+}
+
+/**
  * Intra-panel Tab wrapping. Plain Tab / Shift+Tab cycles focusable elements
  * within the panel and wraps at the ends — it never crosses into another panel
  * (cross-panel movement is exclusively Ctrl+Tab, handled by Workspace).

@@ -1,0 +1,153 @@
+/* =========================================================
+   TODO PANE — NEW TASK, then the OPEN and ARCHIVED tables
+   ========================================================= */
+
+.todo-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--c-bg);
+}
+
+/* The toolbar and OPEN, scrolling on both axes. */
+.todo-pane__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* ARCHIVED, pinned to the bottom as ARCHIVED SESSIONS is in the Sessions
+   panel: collapsed it is just its header; expanded it grows upwards, up to
+   half the panel, and scrolls on its own. */
+.todo-pane__archived {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 50%;
+  border-top: 1px solid var(--c-dark);
+}
+
+.todo-pane__archived > .collapsible-section {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-bottom: none;
+}
+
+.todo-pane__archived-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Never narrower than the tables' minimum (the description keeps 50
+   characters), so a narrow panel scrolls instead of squeezing it. */
+.todo-pane__content {
+  min-width: min-content;
+}
+
+/* Kept in view while the tables scroll sideways. */
+.todo-pane__toolbar,
+.todo-pane__empty,
+.todo-pane__scroll .collapsible-section__toggle {
+  position: sticky;
+  left: 0;
+}
+
+.todo-pane__scroll .collapsible-section__toggle {
+  flex: none;
+}
+
+.todo-pane__toolbar {
+  display: flex;
+  width: max-content;
+  padding: 6px;
+}
+
+.todo-pane__new {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.todo-pane__empty {
+  width: max-content;
+  padding: 4px 8px 4px 20px;
+  font-size: 0.68rem;
+  letter-spacing: 0.1em;
+  color: var(--c-mid);
+}
+
+/* Column widths for the headings and every `TodoRow`. In `ch` at the
+   description's font size, so "50 characters" means its own characters. */
+.todo-pane__table {
+  --todo-col-gap: 8px;
+  --todo-col-move: 44px;
+  --todo-col-status: 16ch;
+  --todo-col-description: calc(50ch + 10px);
+  --todo-col-refs: 24ch;
+  --todo-col-date: 11ch;
+  --todo-col-actions: 74px;
+  font-size: 13px;
+}
+
+.todo-pane__headings {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--todo-col-gap);
+  padding: 4px 0 2px;
+  border-bottom: 1px solid var(--c-dark);
+}
+
+.todo-pane__heading {
+  flex: none;
+}
+
+.todo-pane__heading--move {
+  width: var(--todo-col-move);
+}
+
+.todo-pane__heading--status {
+  width: var(--todo-col-status);
+}
+
+.todo-pane__heading--description {
+  flex: 1 0 auto;
+  width: var(--todo-col-description);
+}
+
+.todo-pane__heading--refs {
+  width: var(--todo-col-refs);
+}
+
+.todo-pane__heading--date {
+  width: var(--todo-col-date);
+}
+
+.todo-pane__heading--actions {
+  width: var(--todo-col-actions);
+}
+
+.todo-pane__heading-label {
+  font-size: 0.6rem;
+  letter-spacing: 0.15em;
+  text-transform: uppercase;
+  color: var(--c-mid);
+  white-space: nowrap;
+}
+
+.todo-pane__ghost-status {
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--c-bright);
+}
+
+.todo-pane__ghost-text {
+  font-size: 0.7rem;
+  color: var(--c-mid);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

@@ -54,6 +54,28 @@
   color: var(--c-bright);
 }
 
+/* Not a tab: it toggles the TODO overlay without changing the active tab, so it
+   never takes the tab outline. It sits on the bar's bottom line like an
+   inactive tab, and stays bright while the overlay is open. */
+.tool-tab-bar__todo {
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  color: var(--c-mid);
+  background: none;
+  border: 2px solid transparent;
+  border-bottom: 2px solid var(--c-bright);
+  cursor: pointer;
+  transition: color 0.15s ease, filter 0.15s ease;
+}
+.tool-tab-bar__todo:hover,
+.tool-tab-bar__todo--open {
+  color: var(--c-bright);
+}
+.tool-tab-bar__todo--open {
+  filter: drop-shadow(var(--glow-sm));
+}
+
 .tool-tab-bar__right {
   display: flex;
   align-items: center;

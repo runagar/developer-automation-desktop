@@ -1,10 +1,8 @@
 import React, { forwardRef, useImperativeHandle, useRef } from 'react';
 import { Home } from 'lucide-react';
-import { Placement, PanelMode, toPct } from '../dashboard/layout';
+import { Placement, PanelMode, ResizeHandle, toPct } from '../dashboard/layout';
 import PanelErrorBoundary from './PanelErrorBoundary';
 import './WorkspacePanel.css';
-
-export type ResizeHandle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 const HANDLES: ResizeHandle[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 
@@ -18,6 +16,8 @@ interface Props {
   placement: Placement;
   mode: PanelMode;
   locked: boolean;
+  /** False for a panel that can only be closed from outside its chrome. */
+  closable?: boolean;
   isFocused: boolean;
   isDragging?: boolean;
   isSnapping?: boolean;
@@ -33,7 +33,7 @@ interface Props {
 }
 
 const WorkspacePanel = forwardRef<PanelHandle, Props>(function WorkspacePanel(
-  { id, title, placement, mode, locked, isFocused, isDragging, isSnapping, dragStyle, focusEntry, onDragStart, onResizeStart, onActivate, onClose, onMaximize, children },
+  { id, title, placement, mode, locked, closable = true, isFocused, isDragging, isSnapping, dragStyle, focusEntry, onDragStart, onResizeStart, onActivate, onClose, onMaximize, children },
   ref
 ) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -83,7 +83,7 @@ const WorkspacePanel = forwardRef<PanelHandle, Props>(function WorkspacePanel(
           <span className="workspace-panel__default-badge" title="Default panel"><Home size={11} /></span>
         )}
         <span className="workspace-panel__title">{title}</span>
-        {!locked && (
+        {!locked && closable && (
           <button
             className="btn btn--micro btn--danger workspace-panel__close"
             tabIndex={-1}

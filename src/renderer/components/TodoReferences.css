@@ -1,0 +1,46 @@
+/* =========================================================
+   TODO REFERENCES — immutable value chips
+   ========================================================= */
+
+.todo-references {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 4px;
+  min-height: 1.5em;
+  cursor: text;
+}
+
+/* Never a full line wide: the strip beside every chip is where a click starts
+   editing (or, while editing, places the caret after it). A chip as wide as
+   the column would leave only link chips to click, which open the link. */
+.todo-references__chip {
+  display: inline-block;
+  max-width: calc(100% - 4ch);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+  font-size: 0.72rem;
+  letter-spacing: 0.02em;
+}
+
+.todo-references__chip--link {
+  color: var(--c-bright);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.todo-references__chip--link:hover {
+  border-color: var(--c-bright);
+  text-decoration: underline;
+}
+
+/* Editing: chips sit inline in a CodeMirror line, typed text between them. */
+.todo-references--editing {
+  display: block;
+  box-shadow: inset 0 0 0 1px var(--c-bright);
+}
+
+.todo-references--editing .todo-references__chip {
+  margin-right: 4px;
+}

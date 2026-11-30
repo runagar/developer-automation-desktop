@@ -1,0 +1,57 @@
+/* =========================================================
+   COLLAPSIBLE SECTION — `LABEL (n)` header over a list
+   ========================================================= */
+
+.collapsible-section {
+  border-bottom: 1px solid var(--c-dark);
+}
+
+/* Breathing room after a section's rows, so the last entry does not read as
+   though it belongs to the header that follows it. Applied below the rows
+   rather than above the header, so the first section still starts flush with
+   whatever sits above it. */
+.collapsible-section + .collapsible-section {
+  margin-top: 10px;
+}
+
+.collapsible-section__header {
+  display: flex;
+  align-items: center;
+  background: var(--c-panel);
+}
+
+.collapsible-section__header:hover {
+  background: var(--c-panel-hover);
+}
+
+/* A sibling of the toggle, not a child: a button cannot contain a button, and
+   it must work whether the section is open or collapsed. */
+.collapsible-section__action {
+  flex-shrink: 0;
+  margin-right: 6px;
+}
+
+.collapsible-section__toggle {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+  padding: 6px;
+  font-family: var(--font);
+  /* Above list row text (~0.68rem), so the headers read as the structure of
+     the panel rather than as more list entries. */
+  font-size: 0.82rem;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-align: left;
+  color: var(--c-bright);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.collapsible-section__caret {
+  width: 12px;
+  flex-shrink: 0;
+}

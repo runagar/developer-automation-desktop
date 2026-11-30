@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import {
   defaultState, validateState, isTypeAllowed, tabDef,
-  PanelInstance, DashboardState,
+  PanelInstance, DashboardState, Placement, GRID,
+  parsePlacement, computeMaximize, toggleFullGrid, validateTodoPanel,
 } from './layout';
 
 function serialize(state: DashboardState): unknown {
@@ -133,5 +134,155 @@ describe('validateState', () => {
   it('rejects a payload that is not the instances schema', () => {
     expect(validateState(null, 'agent-smith')).toBeNull();
     expect(validateState({ layout: {} }, 'agent-smith')).toBeNull();
+  });
+});
+
+function panel(id: string, placement: Partial<Placement>, extra: Partial<PanelInstance> = {}): PanelInstance {
+  return {
+    id,
+    type: 'terminal',
+    placement: { x: 0, y: 0, w: 6, h: 6, visible: true, z: 1, ...placement },
+    mode: 'linked',
+    ...extra,
+  };
+}
+
+describe('parsePlacement', () => {
+  it('clamps a well-formed placement to the grid', () => {
+    // When
+    const parsed = parsePlacement({ x: 30, y: -2, w: 1, h: 40, visible: true, z: 3 });
+
+    // Then
+    expect(parsed).toEqual({ x: GRID - 2, y: 0, w: 2, h: GRID, visible: true, z: 3 });
+  });
+
+  it('rejects anything that is not a placement', () => {
+    expect(parsePlacement(null)).toBeNull();
+    expect(parsePlacement('x')).toBeNull();
+    expect(parsePlacement({ x: 0, y: 0, w: 2, h: 3, visible: 'yes', z: 1 })).toBeNull();
+  });
+});
+
+describe('computeMaximize', () => {
+  it('grows a panel into adjacent empty space without remembering where it was', () => {
+    // Given
+    const instances = [panel('a', { x: 0, y: 0, w: 12, h: 24 })];
+
+    // When
+    const result = computeMaximize(instances, 'a');
+
+    // Then
+    expect(result).toEqual({ placement: { x: 0, y: 0, w: GRID, h: GRID, visible: true, z: 1 } });
+  });
+
+  it('overlays the whole grid when there is no empty space, remembering the placement', () => {
+    // Given
+    const instances = [
+      panel('a', { x: 0, y: 0, w: 12, h: 24, z: 1 }),
+      panel('b', { x: 12, y: 0, w: 12, h: 24, z: 2 }),
+    ];
+
+    // When
+    const result = computeMaximize(instances, 'a');
+
+    // Then
+    expect(result).toEqual({
+      placement: { x: 0, y: 0, w: GRID, h: GRID, visible: true, z: 3 },
+      preMaximizePlacement: instances[0].placement,
+    });
+  });
+
+  it('restores a maximized panel to its previous placement when it is still free', () => {
+    // Given
+    const previous: Placement = { x: 0, y: 0, w: 12, h: 24, visible: true, z: 1 };
+    const instances = [
+      panel('a', { x: 0, y: 0, w: GRID, h: GRID, z: 3 }, { preMaximizePlacement: previous }),
+      panel('b', { x: 12, y: 0, w: 12, h: 24, z: 2 }),
+    ];
+
+    // When
+    const result = computeMaximize(instances, 'a');
+
+    // Then
+    expect(result).toEqual({ placement: previous });
+  });
+
+  it('falls back to a spawn placement when the previous placement is taken', () => {
+    // Given
+    const previous: Placement = { x: 0, y: 0, w: 12, h: 24, visible: true, z: 1 };
+    const instances = [
+      panel('a', { x: 0, y: 0, w: GRID, h: GRID, z: 3 }, { preMaximizePlacement: previous }),
+      panel('b', { x: 0, y: 0, w: 12, h: 12, z: 2 }),
+    ];
+
+    // When
+    const result = computeMaximize(instances, 'a');
+
+    // Then
+    expect(result?.placement).toMatchObject({ x: 12, y: 0, w: 12, h: 24 });
+    expect(result?.preMaximizePlacement).toBeUndefined();
+  });
+
+  it('ignores a hidden or unknown panel', () => {
+    expect(computeMaximize([panel('a', { visible: false })], 'a')).toBeNull();
+    expect(computeMaximize([], 'a')).toBeNull();
+  });
+});
+
+describe('toggleFullGrid', () => {
+  it('maximizes to the whole grid and back again', () => {
+    // Given
+    const start: Placement = { x: 3, y: 2, w: 18, h: 20, visible: true, z: 1 };
+
+    // When
+    const maximized = toggleFullGrid(start);
+    const restored = toggleFullGrid(maximized.placement, maximized.preMaximizePlacement);
+
+    // Then
+    expect(maximized).toEqual({ placement: { ...start, x: 0, y: 0, w: GRID, h: GRID }, preMaximizePlacement: start });
+    expect(restored).toEqual({ placement: start });
+  });
+
+  it('maximizes a full-size panel that has nothing to restore to', () => {
+    // Given
+    const full: Placement = { x: 0, y: 0, w: GRID, h: GRID, visible: true, z: 1 };
+
+    // When
+    const result = toggleFullGrid(full);
+
+    // Then
+    expect(result).toEqual({ placement: full, preMaximizePlacement: full });
+  });
+});
+
+describe('validateTodoPanel', () => {
+  it('reads the stored geometry', () => {
+    // Given
+    const stored = {
+      placement: { x: 1, y: 1, w: 10, h: 10, visible: false, z: 4 },
+      preMaximizePlacement: { x: 2, y: 2, w: 4, h: 4, visible: true, z: 1 },
+    };
+
+    // When
+    const geometry = validateTodoPanel(stored);
+
+    // Then
+    expect(geometry).toEqual({
+      placement: { x: 1, y: 1, w: 10, h: 10, visible: true, z: 4 },
+      preMaximizePlacement: stored.preMaximizePlacement,
+    });
+  });
+
+  it('drops a malformed pre-maximize placement but keeps the rest', () => {
+    expect(validateTodoPanel({
+      placement: { x: 1, y: 1, w: 10, h: 10, visible: true, z: 1 },
+      preMaximizePlacement: 'nope',
+    })?.preMaximizePlacement).toBeUndefined();
+  });
+
+  it('rejects a payload without a valid placement', () => {
+    expect(validateTodoPanel(null)).toBeNull();
+    expect(validateTodoPanel({})).toBeNull();
+    expect(validateTodoPanel({ placement: { x: 1 } })).toBeNull();
   });
 });

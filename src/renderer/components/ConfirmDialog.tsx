@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useEscape } from '../hooks/useEscape';
+import { useTopLayer } from './dropdown';
 import './ConfirmDialog.css';
 
 interface Props {
@@ -26,13 +27,18 @@ export default function ConfirmDialog({
     cancelRef.current?.focus();
   }, []);
 
+  // Raised into the top layer: a dialog opened from inside a panel is
+  // otherwise confined to that panel's stacking context, under the TODO list.
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useTopLayer(overlayRef, { anchorToParent: false });
+
   // Escape cancels. Shared so every dialog and popover consumes the key the
   // same way; this one previously listened in the bubble phase and let it
   // through to whatever was behind the modal.
   useEscape(true, onCancel);
 
   return (
-    <div className="dialog-overlay" onClick={onCancel}>
+    <div ref={overlayRef} className="dialog-overlay" onClick={onCancel}>
       <div
         className="confirm-dialog"
         role="alertdialog"

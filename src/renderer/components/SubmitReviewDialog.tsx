@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { PrSummary } from '../../main/types';
 import { useGitHubStore } from '../stores/githubStore';
 import { useEscape } from '../hooks/useEscape';
+import { useTopLayer } from './dropdown';
 
 interface Props {
   summary: PrSummary;
@@ -69,11 +70,16 @@ export default function SubmitReviewDialog({ summary, onClose }: Props): React.R
   const hasSubstance = count > 0 || body.trim().length > 0;
   const needsSubstance = 'Write a comment, or add one to the diff, before submitting this';
 
+  // Raised into the top layer: a dialog opened from inside a panel is
+  // otherwise confined to that panel's stacking context, under the TODO list.
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useTopLayer(overlayRef, { anchorToParent: false });
+
   // Escape backs out without submitting or discarding — identical to CANCEL.
   useEscape(true, onClose);
 
   return (
-    <div className="dialog-overlay" onMouseDown={onClose}>
+    <div ref={overlayRef} className="dialog-overlay" onMouseDown={onClose}>
       <div className="pr-merge-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <div className="pr-merge-dialog__title">SUBMIT REVIEW · #{summary.number}</div>
 

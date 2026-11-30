@@ -10,12 +10,14 @@
   position: relative;
 }
 
-/* Body */
+/* Body. Its own stacking context, so nothing inside — panels mid-drag, the
+   TODO layer — can paint over the CRT overlays, tab bar or app-level dialogs. */
 .app-body {
   display: flex;
   flex: 1;
   min-height: 0;
   position: relative;
+  isolation: isolate;
 }
 
 /* Panel menu bar — sits between tab bar and workspace, never overlaps panels */

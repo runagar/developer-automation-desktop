@@ -3,6 +3,7 @@ import { SessionManager } from './sessions';
 import { ShellTmuxManager } from './shellTmux';
 import { WorkspaceManager } from './workspaces';
 import { NotesManager } from './notes';
+import { TodoManager } from './todos';
 import { DiscoveredWorkspace } from './types';
 
 import { registerSessionHandlers } from './ipc/sessions';
@@ -11,6 +12,7 @@ import { registerWorkspaceHandlers } from './ipc/workspaces';
 import { registerSettingsHandlers } from './ipc/settings';
 import { registerJiraHandlers } from './ipc/jira';
 import { registerNotesHandlers } from './ipc/notes';
+import { registerTodoHandlers } from './ipc/todos';
 import { registerWindowHandlers, getRegisteredStatePoller, stopRegisteredStatePoller } from './ipc/window';
 import { registerCredentialHandlers } from './ipc/credentials';
 import { registerAuthHandlers } from './ipc/auth';
@@ -25,6 +27,7 @@ export function registerIpcHandlers(
   shellTmuxManager: ShellTmuxManager,
   workspaceManager: WorkspaceManager,
   notesManager: NotesManager,
+  todoManager: TodoManager,
   getWindow: () => BrowserWindow | null,
   dataDir: string,
   pendingDiscovery: {
@@ -38,6 +41,7 @@ export function registerIpcHandlers(
   registerSettingsHandlers(ipcMain, notesManager, dataDir);
   registerJiraHandlers(ipcMain, sessionManager, dataDir);
   registerNotesHandlers(ipcMain, notesManager, getWindow);
+  registerTodoHandlers(ipcMain, todoManager);
   registerWindowHandlers(ipcMain, sessionManager, getWindow);
   registerCredentialHandlers(ipcMain, dataDir);
   registerAuthHandlers(ipcMain, getWindow, dataDir);

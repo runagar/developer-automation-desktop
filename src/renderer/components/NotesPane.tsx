@@ -1,13 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { EditorView, keymap } from '@codemirror/view';
 import { EditorState, Prec } from '@codemirror/state';
-import { markdown } from '@codemirror/lang-markdown';
-import { languages } from '@codemirror/language-data';
-import { defaultKeymap, indentWithTab, history, historyKeymap } from '@codemirror/commands';
-import { syntaxHighlighting, defaultHighlightStyle, HighlightStyle } from '@codemirror/language';
+import { HighlightStyle } from '@codemirror/language';
 import { tags } from '@lezer/highlight';
 import { useNotesStore } from '../stores/notesStore';
-import { notesWrapping } from '../utils/notesWrapping';
+import { markdownEditorExtensions } from '../utils/markdownEditor';
 import { Dropdown, DropdownDeletableItem, DropdownItem, DropdownSection } from './dropdown';
 import TabStrip from './TabStrip';
 import './NotesPane.css';
@@ -207,32 +204,12 @@ export default function NotesPane({ scopeKey, isGlobal }: Props): React.ReactEle
         state: EditorState.create({
           doc: content,
           extensions: [
-            keymap.of([
-              ...defaultKeymap,
-              ...historyKeymap,
-              indentWithTab,
-            ]),
-            history(),
-            EditorView.lineWrapping,
-            notesWrapping,
-            markdown({ codeLanguages: languages }),
-            syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
+            ...markdownEditorExtensions(),
+            EditorView.theme({ '&': { height: '100%' } }),
             EditorView.updateListener.of((update) => {
               if (update.docChanged && activeTabIdRef.current) {
                 saveContent(activeTabIdRef.current, update.state.doc.toString());
               }
-            }),
-            EditorView.theme({
-              '&': { height: '100%', fontSize: '13px' },
-              '.cm-content': { fontFamily: 'var(--font)', caretColor: 'var(--c-bright)' },
-              '.cm-cursor': { borderLeftColor: 'var(--c-bright)' },
-              '&.cm-focused .cm-selectionBackground, .cm-selectionBackground': { backgroundColor: 'rgba(0, 255, 0, 0.2)' },
-              '.cm-gutters': { display: 'none' },
-              '.cm-scroller': { overflow: 'auto' },
-            }, { dark: true }),
-            EditorView.baseTheme({
-              '&.cm-editor': { backgroundColor: 'transparent' },
-              '.cm-content': { color: 'var(--c-bright)' },
             }),
             // Prevent Ctrl+Tab from being captured by CM
             EditorView.domEventHandlers({
@@ -379,7 +356,7 @@ export default function NotesPane({ scopeKey, isGlobal }: Props): React.ReactEle
       )}
 
       {/* Editor */}
-      <div className="notes-pane__editor" ref={editorContainerRef} />
+      <div className="notes-pane__editor md-editor" ref={editorContainerRef} />
     </div>
   );
 }

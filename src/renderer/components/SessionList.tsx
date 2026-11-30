@@ -8,6 +8,8 @@ import SessionContextMenu from './SessionContextMenu';
 import { Dropdown, DropdownItem, DropdownSection, useDismiss } from './dropdown';
 import WorkspaceMenuItems from './WorkspaceMenuItems';
 import { usePanelFocus } from '../dashboard/usePanelFocus';
+import { useDragReorder } from '../hooks/useDragReorder';
+import { DROP_END, moveBefore } from '../utils/reorder';
 import { cn } from '../utils/cn';
 import './SessionList.css';
 
@@ -102,85 +104,18 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
   const archivedSessions = sessions.filter((s) => s.archived);
 
   // --- Session drag-to-reorder ---
-  const [dragSessionId, setDragSessionId] = useState<string | null>(null);
-  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
-  const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
-  const dragStartRef = useRef<{ id: string; y: number; x: number; active: boolean } | null>(null);
-  const justDraggedRef = useRef(false);
-  const DRAG_DEAD_ZONE = 5;
-
-  const handleDragPointerDown = useCallback((sessionId: string, e: React.PointerEvent) => {
-    // Only primary button, not on buttons/inputs
-    if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest('button, input')) return;
-    e.stopPropagation(); // Prevent panel drag from activating
-    dragStartRef.current = { id: sessionId, y: e.clientY, x: e.clientX, active: false };
-  }, []);
-
-  useEffect(() => {
-    const handleMove = (e: PointerEvent) => {
-      const drag = dragStartRef.current;
-      if (!drag) return;
-      if (!drag.active) {
-        if (Math.abs(e.clientY - drag.y) < DRAG_DEAD_ZONE) return;
-        drag.active = true;
-        setDragSessionId(drag.id);
-        document.body.style.userSelect = 'none';
-      }
-      setDragPos({ x: e.clientX, y: e.clientY });
-      // Find which session item we're hovering over
-      const el = document.elementFromPoint(e.clientX, e.clientY);
-      const li = el?.closest<HTMLElement>('.session-item[data-session-id]');
-      const targetId = li?.dataset.sessionId ?? null;
-      if (targetId && targetId !== drag.id) {
-        setDropTargetId(targetId);
-      } else if (!targetId && el?.closest('.session-list__items, .session-list__drop-end')) {
-        // Below all items or on the drop-end zone → move to end
-        setDropTargetId('__end__');
-      } else {
-        setDropTargetId(null);
-      }
-    };
-
-    const handleUp = () => {
-      const drag = dragStartRef.current;
-      if (!drag) return;
-      if (drag.active) {
-        justDraggedRef.current = true;
-        requestAnimationFrame(() => { justDraggedRef.current = false; });
-        if (dropTargetId) {
-          // Reorder: move dragged session before the drop target (or to end)
-          const ids = activeSessions.map((s) => s.id);
-          const fromIdx = ids.indexOf(drag.id);
-          if (fromIdx !== -1) {
-            ids.splice(fromIdx, 1);
-            if (dropTargetId === '__end__') {
-              ids.push(drag.id);
-            } else {
-              const toIdx = ids.indexOf(dropTargetId);
-              if (toIdx !== -1) {
-                ids.splice(toIdx, 0, drag.id);
-              }
-            }
-            const allIds = [...ids, ...archivedSessions.map((s) => s.id)];
-            useSessionStore.getState().reorderSessions(allIds);
-          }
-        }
-      }
-      dragStartRef.current = null;
-      setDragSessionId(null);
-      setDropTargetId(null);
-      setDragPos(null);
-      document.body.style.userSelect = '';
-    };
-
-    document.addEventListener('pointermove', handleMove);
-    document.addEventListener('pointerup', handleUp);
-    return () => {
-      document.removeEventListener('pointermove', handleMove);
-      document.removeEventListener('pointerup', handleUp);
-    };
-  }, [activeSessions, archivedSessions, dropTargetId]);
+  const reorder = useDragReorder({
+    itemSelector: '.session-item[data-session-id]',
+    idAttribute: 'data-session-id',
+    endZoneSelector: '.session-list__items',
+    onDrop: (id, target) => {
+      const ids = moveBefore(activeSessions.map((s) => s.id), id, target);
+      useSessionStore.getState().reorderSessions([...ids, ...archivedSessions.map((s) => s.id)]);
+    },
+  });
+  const dragSessionId = reorder.dragId;
+  const dropTargetId = reorder.dropTargetId;
+  const dragPos = reorder.dragPos;
 
   const draggedSession = dragSessionId ? activeSessions.find((s) => s.id === dragSessionId) : null;
 
@@ -370,18 +305,18 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
               'session-item',
               session.id === activeSessionId ? 'session-item--active' : '',
               session.dead ? 'session-item--dead' : '',
-              dragSessionId === session.id ? 'session-item--dragging' : '',
-              dropTargetId === session.id ? 'session-item--drop-target' : '',
+              dragSessionId === session.id ? 'reorder-item--dragging' : '',
+              dropTargetId === session.id ? 'reorder-item--drop-target' : '',
             ].join(' ')}
-            onClick={() => { if (!justDraggedRef.current && !dragStartRef.current) onSelect(session.id); }}
+            onClick={() => { if (!reorder.isGesture()) onSelect(session.id); }}
             // React's onFocus is the bubbling focusin event, so focus landing on a
             // child (archive/revive button, rename input) would otherwise select the
             // session. Only a focus on the row itself — i.e. Tab navigation — selects.
             onFocus={(e) => {
               if (e.target !== e.currentTarget) return;
-              if (!justDraggedRef.current && !dragStartRef.current) onSelect(session.id);
+              if (!reorder.isGesture()) onSelect(session.id);
             }}
-            onPointerDown={(e) => handleDragPointerDown(session.id, e)}
+            onPointerDown={(e) => reorder.onPointerDown(session.id, e)}
             onDoubleClick={() => {
               if (!session.archived && !session.dead) {
                 onDoubleClickSession(session.id);
@@ -452,7 +387,7 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
           </li>
         ))}
         {dragSessionId && (
-          <li className={`session-list__drop-end${dropTargetId === '__end__' ? ' session-list__drop-end--active' : ''}`} />
+          <li className={cn('reorder-end', dropTargetId === DROP_END && 'reorder-end--active')} />
         )}
       </ul>
 
@@ -566,7 +501,7 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
 
       {draggedSession && dragPos && (
         <div
-          className="session-drag-ghost"
+          className="drag-ghost"
           style={{ left: dragPos.x + 12, top: dragPos.y - 14 }}
         >
           <StateIndicator state={draggedSession.dead ? 'dead' : draggedSession.state} />

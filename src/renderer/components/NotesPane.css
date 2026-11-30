@@ -37,50 +37,6 @@
   background: transparent;
 }
 
-.notes-pane__editor .cm-scroller {
-  font-family: var(--font);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-/* Markdown inline rendering overrides */
-.notes-pane__editor .cm-content .cm-header-1 {
-  font-size: 1.3em;
-  font-weight: 700;
-  color: var(--c-bright);
-}
-.notes-pane__editor .cm-content .cm-header-2 {
-  font-size: 1.15em;
-  font-weight: 700;
-  color: var(--c-bright);
-}
-.notes-pane__editor .cm-content .cm-header-3 {
-  font-size: 1.05em;
-  font-weight: 700;
-  color: var(--c-bright);
-}
-.notes-pane__editor .cm-content .cm-strong {
-  font-weight: 700;
-  color: var(--c-bright);
-}
-.notes-pane__editor .cm-content .cm-emphasis {
-  font-style: italic;
-}
-.notes-pane__editor .cm-content .cm-monospace {
-  /* Same tokens as `.inline-code` in pipboy.css — CodeMirror decorates its
-     own spans, so the declarations cannot simply be the shared class. */
-  background: var(--c-code-bg);
-  padding: 1px 4px;
-  border-radius: 3px;
-}
-.notes-pane__editor .cm-content .cm-link {
-  color: var(--c-bright);
-  text-decoration: underline;
-}
-.notes-pane__editor .cm-content .cm-url {
-  color: var(--c-mid);
-}
-
 /* Global icon */
 .notes-pane__global-icon {
   color: var(--c-mid);

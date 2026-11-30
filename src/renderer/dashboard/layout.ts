@@ -71,6 +71,8 @@ export interface Placement {
   z: number;
 }
 
+export type ResizeHandle = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
 export interface PanelInstance {
   id: string;                // type-prefixed nanoid (e.g. "terminal-a8f3k2"), or "sessions" for the singleton
   /**
@@ -111,6 +113,24 @@ function clamp(v: number, min: number, max: number): number {
 }
 
 export const toPct = (cells: number): number => (cells / GRID) * 100;
+
+/** A persisted placement of the right shape, clamped to the grid; `null` otherwise. */
+export function parsePlacement(raw: unknown): Placement | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Record<string, unknown>;
+  if (
+    typeof p.x !== 'number' || typeof p.y !== 'number' ||
+    typeof p.w !== 'number' || typeof p.h !== 'number' ||
+    typeof p.visible !== 'boolean' || typeof p.z !== 'number'
+  ) {
+    return null;
+  }
+  return clampPlacement({ x: p.x, y: p.y, w: p.w, h: p.h, visible: p.visible, z: p.z });
+}
+
+export function isFullGrid(p: Placement): boolean {
+  return p.w === GRID && p.h === GRID;
+}
 
 export function clampPlacement(p: Placement): Placement {
   const w = clamp(Math.round(p.w), MIN_W, GRID);
@@ -267,6 +287,30 @@ export function defaultState(tabId: ToolTabId): DashboardState {
 }
 
 // ---------------------------------------------------------------------------
+// TODO panel — one app-wide overlay, not part of any tab's layout
+// ---------------------------------------------------------------------------
+
+export const TODO_PANEL_ID = 'todo';
+
+export const TODO_DEFAULT_PLACEMENT: Placement = { x: 3, y: 2, w: 18, h: 20, visible: true, z: 1 };
+
+export interface TodoPanelGeometry {
+  placement: Placement;
+  preMaximizePlacement?: Placement;
+}
+
+export function validateTodoPanel(value: unknown): TodoPanelGeometry | null {
+  if (!value || typeof value !== 'object') return null;
+  const v = value as Record<string, unknown>;
+  const placement = parsePlacement(v.placement);
+  if (!placement) return null;
+  return {
+    placement: { ...placement, visible: true },
+    preMaximizePlacement: parsePlacement(v.preMaximizePlacement) ?? undefined,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // State validation & persistence migration
 // ---------------------------------------------------------------------------
 
@@ -283,15 +327,8 @@ export function validateState(value: unknown, tabId: ToolTabId): DashboardState 
     if (!raw || typeof raw !== 'object') return null;
     const r = raw as Record<string, unknown>;
     if (typeof r.id !== 'string' || typeof r.type !== 'string' || typeof r.mode !== 'string') return null;
-    const p = r.placement as Record<string, unknown> | undefined;
-    if (
-      !p ||
-      typeof p.x !== 'number' || typeof p.y !== 'number' ||
-      typeof p.w !== 'number' || typeof p.h !== 'number' ||
-      typeof p.visible !== 'boolean' || typeof p.z !== 'number'
-    ) {
-      return null;
-    }
+    const placement = parsePlacement(r.placement);
+    if (!placement) return null;
 
     // Drop types this tab is not allowed to contain — handles a panel type being
     // moved between tabs in a future release without discarding the whole layout.
@@ -308,7 +345,7 @@ export function validateState(value: unknown, tabId: ToolTabId): DashboardState 
         ? r.contentId
         : (r.type === 'notes' && isGlobal ? (r.id as string) : undefined),
       type: r.type as PanelType,
-      placement: clampPlacement({ x: p.x, y: p.y, w: p.w, h: p.h, visible: p.visible, z: p.z }),
+      placement,
       // A global panel is session-unbound, so it can never be the default view
       // of the active session. Coerced rather than trusted because layouts
       // written before the fix to `destroyPanel`'s default promotion could
@@ -633,6 +670,60 @@ export function computeMaxExpansion(instances: PanelInstance[], panelId: string)
   if (best.w === p.w && best.h === p.h) return null;
 
   return { ...p, x: best.x, y: best.y, w: best.w, h: best.h };
+}
+
+export interface MaximizeResult {
+  placement: Placement;
+  preMaximizePlacement?: Placement;
+}
+
+/**
+ * Where a maximize/restore toggle on a grid panel lands:
+ * - a full-grid panel with a stored placement goes back to it, or to a fresh
+ *   spawn placement when something has moved into that space since;
+ * - otherwise it grows into adjacent empty space;
+ * - and with none, it overlays the whole grid, remembering where it was.
+ */
+export function computeMaximize(instances: PanelInstance[], panelId: string): MaximizeResult | null {
+  const inst = instances.find((i) => i.id === panelId);
+  if (!inst || !inst.placement.visible) return null;
+  const p = inst.placement;
+
+  if (isFullGrid(p) && inst.preMaximizePlacement) {
+    const orig = inst.preMaximizePlacement;
+    const occupied = buildOccupancyGrid(instances, panelId);
+    let canRestore = true;
+    for (let r = orig.y; r < orig.y + orig.h && canRestore; r++) {
+      for (let c = orig.x; c < orig.x + orig.w && canRestore; c++) {
+        if (occupied[r][c]) canRestore = false;
+      }
+    }
+    if (canRestore) return { placement: orig };
+    return {
+      placement: findSpawnPlacement(instances.filter((i) => i.id !== panelId), inst.type).placement,
+    };
+  }
+
+  const expanded = computeMaxExpansion(instances, panelId);
+  if (expanded) return { placement: expanded };
+
+  return {
+    placement: { x: 0, y: 0, w: GRID, h: GRID, visible: true, z: maxZ(instances) + 1 },
+    preMaximizePlacement: p,
+  };
+}
+
+/**
+ * Maximize/restore for a panel alone in its own layer. Growing into "empty
+ * space" would reach the full grid without remembering where it came from,
+ * so this toggles straight between the full grid and the previous placement.
+ */
+export function toggleFullGrid(placement: Placement, preMaximizePlacement?: Placement): MaximizeResult {
+  if (isFullGrid(placement) && preMaximizePlacement) return { placement: preMaximizePlacement };
+  return {
+    placement: { ...placement, x: 0, y: 0, w: GRID, h: GRID },
+    preMaximizePlacement: placement,
+  };
 }
 
 /**

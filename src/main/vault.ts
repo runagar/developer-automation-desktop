@@ -4,6 +4,7 @@ import * as path from 'path';
 import { JiraIssue, JiraLinkedIssue } from './types';
 import { getJiraVaultPath } from './settings';
 import { VaultNoteMeta } from './vaultFreshness';
+import { JIRA_KEY_PATTERN } from './jiraKeys';
 
 /**
  * Determine the vault root directory.
@@ -85,8 +86,6 @@ export function writeIssueNote(vaultRoot: string, issue: JiraIssue): void {
 function escapeFrontmatter(s: string): string {
   return s.replace(/"/g, '\\"').replace(/\n/g, ' ');
 }
-
-const JIRA_KEY_PATTERN = /^[A-Z][A-Z0-9]+-\d+$/;
 
 /**
  * Compute the vault path for a Jira key (without needing a full JiraIssue).

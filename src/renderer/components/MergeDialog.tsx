@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { PrMergeMethod, PrSummary } from '../../main/types';
 import { useGitHubStore } from '../stores/githubStore';
 import { useEscape } from '../hooks/useEscape';
+import { useTopLayer } from './dropdown';
 import { cn } from '../utils/cn';
 
 /**
@@ -103,11 +104,16 @@ export default function MergeDialog({ summary, mode, autoMergeDefault, onClose }
     ? (autoMergeOn ? 'DISABLE AUTO-MERGE' : 'ENABLE AUTO-MERGE')
     : MERGE_METHOD_LABEL[mode];
 
+  // Raised into the top layer: a dialog opened from inside a panel is
+  // otherwise confined to that panel's stacking context, under the TODO list.
+  const overlayRef = useRef<HTMLDivElement>(null);
+  useTopLayer(overlayRef, { anchorToParent: false });
+
   // Escape backs out without merging or changing auto-merge — identical to CANCEL.
   useEscape(true, onClose);
 
   return (
-    <div className="dialog-overlay" onMouseDown={onClose}>
+    <div ref={overlayRef} className="dialog-overlay" onMouseDown={onClose}>
       <div className="pr-merge-dialog" onMouseDown={(e) => e.stopPropagation()}>
         <div className="pr-merge-dialog__title">{title} · #{summary.number}</div>
 

@@ -2,6 +2,7 @@ import { IpcMain, clipboard } from 'electron';
 import {
   getCredentialStatus, validateCredentials, saveManagedCredentials, clearManagedCredential,
 } from '../credentials';
+import { readClipboardHtml } from '../clipboardHtml';
 
 /**
  * Groups whose values must never cross the IPC boundary.
@@ -41,4 +42,7 @@ export function registerCredentialHandlers(
   ipcMain.on('clipboard:read', (event) => {
     event.returnValue = clipboard.readText();
   });
+
+  // Async: it may shell out to `wl-paste` (see readClipboardHtml).
+  ipcMain.handle('clipboard:readHtml', () => readClipboardHtml());
 }

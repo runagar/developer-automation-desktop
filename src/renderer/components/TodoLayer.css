@@ -1,0 +1,18 @@
+/* =========================================================
+   TODO LAYER — the app-wide TODO panel, above every tab's panels
+   ========================================================= */
+
+/* Same box as the active workspace, so placements mean the same grid cells.
+   Above a dragged panel (9999); `.app-body` isolates it below the CRT
+   overlays, tab bar and app-level dialogs. Transparent to the pointer except
+   for the panel itself, so the panels around it stay usable. */
+.todo-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10000;
+  pointer-events: none;
+}
+
+.todo-layer > .workspace-panel:not(.workspace-panel--dragging) {
+  pointer-events: auto;
+}

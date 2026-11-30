@@ -18,6 +18,7 @@ import Workspace from './components/Workspace';
 import PanelMenu from './components/PanelMenu';
 import ToolTabBar from './components/ToolTabBar';
 import SplashScreen from './components/SplashScreen';
+import TodoLayer from './components/TodoLayer';
 import JiraSettingsDialog from './components/JiraSettingsDialog';
 import NotesSettingsDialog from './components/NotesSettingsDialog';
 import ManageWorkspacesDialog from './components/ManageWorkspacesDialog';
@@ -462,6 +463,7 @@ export default function App(): React.ReactElement {
             onCloseInstance={handleCloseInstance}
           />
         ))}
+        <TodoLayer />
       </div>
       {jiraDialogOpen && <JiraSettingsDialog onClose={() => setJiraDialogOpen(false)} />}
       {notesDialogOpen && <NotesSettingsDialog onClose={() => setNotesDialogOpen(false)} />}

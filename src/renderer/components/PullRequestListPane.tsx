@@ -5,6 +5,7 @@ import {
 } from '../../main/types';
 import { useGitHubStore, sameRef } from '../stores/githubStore';
 import ConfirmDialog from './ConfirmDialog';
+import CollapsibleSection from './CollapsibleSection';
 import BranchPair from './BranchPair';
 import TrackPrDialog from './TrackPrDialog';
 import PrContextMenu, { MenuPosition } from './PrContextMenu';
@@ -193,30 +194,6 @@ function EntryRow({ entry, unavailable, active, onSelect, onRemove }: EntryRowPr
   );
 }
 
-interface SectionProps {
-  label: string;
-  count: number;
-  open: boolean;
-  onToggle: () => void;
-  action?: React.ReactNode;
-  children: React.ReactNode;
-}
-
-function Section({ label, count, open, onToggle, action, children }: SectionProps): React.ReactElement {
-  return (
-    <div className="pull-request-list__section">
-      <div className="pull-request-list__section-header">
-        <button className="pull-request-list__section-toggle" onClick={onToggle}>
-          <span className="pull-request-list__caret">{open ? '▾' : '▸'}</span>
-          {label} ({count})
-        </button>
-        {action}
-      </div>
-      {open && children}
-    </div>
-  );
-}
-
 interface SearchedListProps {
   list: PrList;
   activeId: string | null;
@@ -379,7 +356,7 @@ export default function PullRequestListPane(): React.ReactElement {
 
       <div className="pull-request-list__body">
         {SECTIONS.map(({ id, label }) => (
-          <Section
+          <CollapsibleSection
             key={id}
             label={label}
             count={counts[id]}
@@ -387,7 +364,7 @@ export default function PullRequestListPane(): React.ReactElement {
             onToggle={() => toggle(id)}
             action={id === 'other' && (
               <button
-                className="btn btn--micro pull-request-list__section-action"
+                className="btn btn--micro collapsible-section__action"
                 onClick={() => setDialogOpen(true)}
               >
                 + TRACK PR
@@ -406,7 +383,7 @@ export default function PullRequestListPane(): React.ReactElement {
             ) : (
               <SearchedList list={lists[id]} activeId={activeId} onSelect={handleSelect} />
             )}
-          </Section>
+          </CollapsibleSection>
         ))}
       </div>
 

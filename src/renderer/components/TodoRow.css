@@ -1,0 +1,107 @@
+/* =========================================================
+   TODO ROW — one task
+   ========================================================= */
+
+/* Column widths come from `.todo-pane__table`, shared with the headings. */
+.todo-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--todo-col-gap);
+  padding: 4px 0;
+  line-height: 1.5;
+  background: var(--c-bg);
+  border-bottom: 1px solid var(--c-panel);
+}
+
+.todo-row:hover {
+  background: var(--c-panel-hover);
+}
+
+/* Cells repaint the row colour, so the pinned action slot covers what it
+   overlaps rather than showing it through. */
+.todo-row > * {
+  background: inherit;
+}
+
+.todo-row__move {
+  flex: none;
+  width: var(--todo-col-move);
+  display: flex;
+  visibility: hidden;
+}
+
+.todo-row:hover .todo-row__move {
+  visibility: visible;
+}
+
+/* Fixed slots, so a lone button still lines up with its column. */
+.todo-row__move-slot {
+  flex: 1;
+  display: flex;
+  justify-content: center;
+}
+
+.todo-row__status {
+  flex: none;
+  width: var(--todo-col-status);
+}
+
+.todo-row__description {
+  flex: 1 0 auto;
+  width: var(--todo-col-description);
+  min-width: var(--todo-col-description);
+}
+
+.todo-row__refs {
+  flex: none;
+  width: var(--todo-col-refs);
+}
+
+.todo-row__date {
+  flex: none;
+  width: var(--todo-col-date);
+  color: var(--c-mid);
+  white-space: nowrap;
+}
+
+/* Right after the last column; when the row is wider than the panel it pins
+   to the visible right edge, over the columns underneath, until scrolling
+   makes room for it at the end of its row. */
+.todo-row__actions {
+  flex: none;
+  width: var(--todo-col-actions);
+  position: sticky;
+  right: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-right: 6px;
+  visibility: hidden;
+}
+
+.todo-row:hover .todo-row__actions,
+.todo-row--confirming .todo-row__actions {
+  visibility: visible;
+}
+
+.todo-row__icon {
+  display: flex;
+  padding: 0;
+  color: var(--c-mid);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.todo-row__icon:hover {
+  color: var(--c-bright);
+}
+
+.todo-row__icon--resolve:hover {
+  color: var(--c-ok);
+}
+
+.todo-row__icon--remove:hover {
+  color: var(--c-error);
+}

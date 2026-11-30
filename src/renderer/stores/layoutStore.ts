@@ -1,11 +1,17 @@
 import { create } from 'zustand';
 import {
-  DashboardState, Placement, PanelInstance, PanelType, GRID,
+  DashboardState, Placement, PanelInstance, PanelType,
   ToolTabId, TOOL_TABS, DEFAULT_TAB, storageKeyForTab,
   SINGLETON_TYPES, GLOBAL_CAPABLE_TYPES, isTypeAllowed,
   defaultState, validateState, clampPlacement, maxZ, panelOrder,
-  generatePanelId, findSpawnPlacement, computeMaxExpansion, findCloseExpandCandidate,
+  generatePanelId, findSpawnPlacement, findCloseExpandCandidate, computeMaximize,
+  TodoPanelGeometry, TODO_DEFAULT_PLACEMENT, validateTodoPanel, toggleFullGrid,
 } from '../dashboard/layout';
+
+/** The TODO overlay: app-wide geometry plus whether it is showing. */
+export interface TodoPanelState extends TodoPanelGeometry {
+  open: boolean;
+}
 
 /** A panel view together with the tab it lives in. */
 export interface TabbedInstance {
@@ -50,6 +56,13 @@ interface LayoutStore {
 
   // Maximize / restore
   maximizePanel: (id: string) => void;
+
+  // TODO overlay — shared by every tab, never part of a tab's layout
+  todoPanel: TodoPanelState;
+  toggleTodoPanel: () => void;
+  closeTodoPanel: () => void;
+  setTodoPlacement: (placement: Placement) => void;
+  maximizeTodoPanel: () => void;
 
   // Helpers (non-reactive — read from getState())
   getInstance: (id: string, tabId?: ToolTabId) => PanelInstance | undefined;
@@ -115,6 +128,43 @@ function persistTabState(tabId: ToolTabId, state: DashboardState): void {
       /* storage full / unavailable — non-fatal */
     }
   }, 200));
+}
+
+// The per-tab blobs are validated per tab, so the app-wide TODO geometry has
+// its own key. Whether it is open is deliberately not stored: it always starts
+// closed.
+const TODO_PANEL_STORAGE_KEY = 'dad-todo-panel';
+
+function loadTodoPanel(): TodoPanelGeometry {
+  try {
+    const raw = localStorage.getItem(TODO_PANEL_STORAGE_KEY);
+    const parsed = raw ? validateTodoPanel(JSON.parse(raw)) : null;
+    if (parsed) return parsed;
+  } catch {
+    /* corrupt — fall through to default */
+  }
+  return { placement: { ...TODO_DEFAULT_PLACEMENT } };
+}
+
+let todoPersistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function persistTodoPanel(geometry: TodoPanelGeometry): void {
+  if (todoPersistTimer) clearTimeout(todoPersistTimer);
+  todoPersistTimer = setTimeout(() => {
+    try {
+      localStorage.setItem(TODO_PANEL_STORAGE_KEY, JSON.stringify({
+        placement: geometry.placement,
+        preMaximizePlacement: geometry.preMaximizePlacement,
+      }));
+    } catch {
+      /* storage full / unavailable — non-fatal */
+    }
+  }, 200);
+}
+
+function withTodoGeometry(current: TodoPanelState, geometry: TodoPanelGeometry): { todoPanel: TodoPanelState } {
+  persistTodoPanel(geometry);
+  return { todoPanel: { ...current, ...geometry } };
 }
 
 // Initialize every tab's state up front. This is independent of mounting: the
@@ -455,70 +505,41 @@ export const useLayoutStore = create<LayoutStore>((set, get) => ({
     set((s) => {
       const tabId = s.activeTab;
       const currentInstances = s.tabs[tabId].instances;
-      const inst = currentInstances.find((i) => i.id === id);
-      if (!inst || !inst.placement.visible) return s;
-
-      const p = inst.placement;
-      const isFullGrid = p.w === GRID && p.h === GRID;
-
-      if (isFullGrid && inst.preMaximizePlacement) {
-        // Restore from maximize: check if original position is free
-        const orig = inst.preMaximizePlacement;
-        const othersGrid = Array.from({ length: GRID }, () => Array(GRID).fill(false));
-        for (const other of currentInstances) {
-          if (!other.placement.visible || other.id === id) continue;
-          const op = other.placement;
-          for (let r = op.y; r < op.y + op.h && r < GRID; r++) {
-            for (let c = op.x; c < op.x + op.w && c < GRID; c++) {
-              othersGrid[r][c] = true;
-            }
-          }
-        }
-        let canRestore = true;
-        for (let r = orig.y; r < orig.y + orig.h && canRestore; r++) {
-          for (let c = orig.x; c < orig.x + orig.w && canRestore; c++) {
-            if (othersGrid[r][c]) canRestore = false;
-          }
-        }
-        const restoredPlacement = canRestore
-          ? orig
-          : clampPlacement({ ...orig, x: 0, y: 0, w: Math.max(orig.w, 2), h: Math.max(orig.h, 3) });
-
-        let finalPlacement = restoredPlacement;
-        if (!canRestore) {
-          const { placement: spawnP } = findSpawnPlacement(
-            currentInstances.filter((i) => i.id !== id),
-            inst.type
-          );
-          finalPlacement = spawnP;
-        }
-
-        const instances = currentInstances.map((i) =>
-          i.id === id ? { ...i, placement: finalPlacement, preMaximizePlacement: undefined } : i
-        );
-        return updateTab(s, { instances }, tabId);
-      }
-
-      // Try expanding into empty space first
-      const expanded = computeMaxExpansion(currentInstances, id);
-      if (expanded) {
-        const instances = currentInstances.map((i) =>
-          i.id === id ? { ...i, placement: expanded, preMaximizePlacement: undefined } : i
-        );
-        return updateTab(s, { instances }, tabId);
-      }
-
-      // No empty space: maximize to full grid (overlay)
-      const fullPlacement: Placement = {
-        x: 0, y: 0, w: GRID, h: GRID,
-        visible: true,
-        z: maxZ(currentInstances) + 1,
-      };
+      const result = computeMaximize(currentInstances, id);
+      if (!result) return s;
       const instances = currentInstances.map((i) =>
-        i.id === id ? { ...i, placement: fullPlacement, preMaximizePlacement: p } : i
+        i.id === id
+          ? { ...i, placement: result.placement, preMaximizePlacement: result.preMaximizePlacement }
+          : i
       );
       return updateTab(s, { instances }, tabId);
     });
+  },
+
+  // --- TODO overlay ---
+
+  todoPanel: { ...loadTodoPanel(), open: false },
+
+  toggleTodoPanel: () => {
+    set((s) => ({ todoPanel: { ...s.todoPanel, open: !s.todoPanel.open } }));
+  },
+
+  closeTodoPanel: () => {
+    set((s) => (s.todoPanel.open ? { todoPanel: { ...s.todoPanel, open: false } } : s));
+  },
+
+  setTodoPlacement: (placement) => {
+    set((s) => withTodoGeometry(s.todoPanel, {
+      placement: clampPlacement({ ...placement, visible: true }),
+      preMaximizePlacement: s.todoPanel.preMaximizePlacement,
+    }));
+  },
+
+  maximizeTodoPanel: () => {
+    set((s) => withTodoGeometry(
+      s.todoPanel,
+      toggleFullGrid(s.todoPanel.placement, s.todoPanel.preMaximizePlacement),
+    ));
   },
 
   // --- Non-reactive helpers (use via getState()) ---

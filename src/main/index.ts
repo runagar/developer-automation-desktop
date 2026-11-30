@@ -6,6 +6,7 @@ import { SessionManager } from './sessions';
 import { ShellTmuxManager } from './shellTmux';
 import { WorkspaceManager } from './workspaces';
 import { NotesManager } from './notes';
+import { TodoManager } from './todos';
 import { registerIpcHandlers, getRegisteredStatePoller, stopRegisteredStatePoller } from './ipc';
 import { getMaximizeState, setMaximizeState } from './ipc/window';
 import { loadSettings, isFirstLaunch, getDefaultWorkingRoot } from './settings';
@@ -22,6 +23,7 @@ let sessionManager: SessionManager;
 let shellTmuxManager: ShellTmuxManager;
 let workspaceManager: WorkspaceManager;
 let notesManager: NotesManager;
+let todoManager: TodoManager;
 let pendingDiscovery: Promise<DiscoveredWorkspace[]> | null = null;
 
 // ---------------------------------------------------------------------------
@@ -230,8 +232,10 @@ async function initialize(): Promise<void> {
   const notesDb = new Database(path.join(dataDir, 'sessions.db'));
   notesManager = new NotesManager(notesDb, dataDir);
   notesManager.initialize();
+  todoManager = new TodoManager(notesDb);
+  todoManager.initialize();
 
-  registerIpcHandlers(ipcMain, sessionManager, shellTmuxManager, workspaceManager, notesManager, () => mainWindow, dataDir, {
+  registerIpcHandlers(ipcMain, sessionManager, shellTmuxManager, workspaceManager, notesManager, todoManager, () => mainWindow, dataDir, {
     peek: () => pendingDiscovery ?? Promise.resolve([]),
     clear: () => { pendingDiscovery = null; },
   });

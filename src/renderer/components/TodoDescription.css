@@ -1,0 +1,50 @@
+/* =========================================================
+   TODO DESCRIPTION — the Notes markdown editor, clamped to four lines
+   ========================================================= */
+
+.todo-description {
+  position: relative;
+  overflow: hidden;
+  font-size: 13px;
+  background: inherit;
+  cursor: text;
+}
+
+/* Read-only: the wrapper takes every click, so it can start editing with the
+   caret at the click and CodeMirror never starts a selection mid-drag. */
+.todo-description--display .cm-editor {
+  pointer-events: none;
+}
+
+.todo-description:not(.todo-description--display) {
+  box-shadow: inset 0 0 0 1px var(--c-bright);
+}
+
+.todo-description .cm-editor.cm-focused {
+  outline: none;
+}
+
+.todo-description .cm-editor .cm-placeholder {
+  color: var(--c-mid);
+}
+
+/* `[text|address]`, shown as its text. Takes the pointer even though the
+   read-only editor does not, so it opens instead of starting an edit. */
+.todo-description__link {
+  color: var(--c-bright);
+  text-decoration: underline;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+/* Marks text cut off below the fourth line. */
+.todo-description__more {
+  position: absolute;
+  right: 4px;
+  bottom: 0;
+  padding-left: 4px;
+  color: var(--c-mid);
+  /* Opaque in whatever the row behind it is painted. */
+  background: inherit;
+  line-height: 1.5;
+}
