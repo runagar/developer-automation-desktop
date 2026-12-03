@@ -149,15 +149,53 @@ interface TmuxPane {
   command: string;
 }
 
+// Polling reads every DAD tmux session with one `snapshotTmux()` call per tick
+// and answers from it. Each tmux call blocks the Electron main thread for
+// several milliseconds while the child is spawned, and that thread also handles
+// window input: a few calls per session made resizing the window unreliable.
+export interface TmuxSessionSnapshot {
+  /** Differs between two tmux sessions created under the same name. */
+  identity: string;
+  panes: TmuxPane[];
+}
+
+export type TmuxSnapshot = ReadonlyMap<string, TmuxSessionSnapshot>;
+
+const PANE_FORMAT = '#{window_name}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_command}';
+
+function parsePane(fields: string[]): TmuxPane {
+  const [window, pid, dead, command] = fields;
+  return { window, pid: Number(pid), dead: dead === '1', command };
+}
+
 async function getTmuxPanes(name: string): Promise<TmuxPane[]> {
-  const output = await execTmux([
-    'list-panes', '-s', '-t', name, '-F',
-    '#{window_name}\t#{pane_pid}\t#{pane_dead}\t#{pane_current_command}',
-  ]);
-  return output.trim().split('\n').map((line) => {
-    const [window, pid, dead, command] = line.split('\t');
-    return { window, pid: Number(pid), dead: dead === '1', command };
-  });
+  const output = await execTmux(['list-panes', '-s', '-t', name, '-F', PANE_FORMAT]);
+  return output.trim().split('\n').map((line) => parsePane(line.split('\t')));
+}
+
+// The variables a runtime is created with (`new-session -e`) never change for
+// the life of that tmux session, so polling reads them once per identity.
+const runtimeEnvironments = new Map<string, { identity: string; environment: Map<string, string> }>();
+
+export async function snapshotTmux(): Promise<TmuxSnapshot> {
+  let output: string;
+  try {
+    output = await execTmux(['list-panes', '-a', '-F', `#{session_name}\t#{pid}:#{session_id}\t${PANE_FORMAT}`]);
+  } catch {
+    return new Map();
+  }
+  const sessions = new Map<string, TmuxSessionSnapshot>();
+  for (const line of output.trim().split('\n')) {
+    const [name, identity, ...pane] = line.split('\t');
+    if (!name.startsWith('smith-')) continue;
+    const session = sessions.get(name) ?? { identity, panes: [] };
+    session.panes.push(parsePane(pane));
+    sessions.set(name, session);
+  }
+  for (const [name, cached] of runtimeEnvironments) {
+    if (sessions.get(name)?.identity !== cached.identity) runtimeEnvironments.delete(name);
+  }
+  return sessions;
 }
 
 async function getTmuxEnvironment(name: string): Promise<Map<string, string>> {
@@ -168,8 +206,21 @@ async function getTmuxEnvironment(name: string): Promise<Map<string, string>> {
   }));
 }
 
-export async function getOpenCodeConnection(name: string, workingDir: string): Promise<OpenCodeConnection> {
-  const env = await getTmuxEnvironment(name);
+async function getRuntimeEnvironment(name: string, tmux?: TmuxSnapshot): Promise<Map<string, string>> {
+  const identity = tmux?.get(name)?.identity;
+  const cached = runtimeEnvironments.get(name);
+  if (identity !== undefined && cached?.identity === identity) return cached.environment;
+  const environment = await getTmuxEnvironment(name);
+  if (identity !== undefined) runtimeEnvironments.set(name, { identity, environment });
+  return environment;
+}
+
+export async function getOpenCodeConnection(
+  name: string,
+  workingDir: string,
+  tmux?: TmuxSnapshot,
+): Promise<OpenCodeConnection> {
+  const env = await getRuntimeEnvironment(name, tmux);
   if (env.get(OPENCODE_RUNTIME_MARKER) !== OPENCODE_RUNTIME_VERSION) {
     throw new Error('OpenCode runtime predates OpenCode 2 support');
   }
@@ -181,9 +232,9 @@ export async function getOpenCodeConnection(name: string, workingDir: string): P
   return { port, password, workingDir };
 }
 
-export async function isLegacyOpenCodeRuntime(name: string): Promise<boolean> {
+export async function isLegacyOpenCodeRuntime(name: string, tmux?: TmuxSnapshot): Promise<boolean> {
   try {
-    return (await getTmuxEnvironment(name)).get(OPENCODE_RUNTIME_MARKER) !== OPENCODE_RUNTIME_VERSION;
+    return (await getRuntimeEnvironment(name, tmux)).get(OPENCODE_RUNTIME_MARKER) !== OPENCODE_RUNTIME_VERSION;
   } catch {
     // A runtime that vanished before its environment could be read is not a legacy runtime.
     return false;
@@ -205,13 +256,19 @@ export function readOpenCodeCliVersion(): Promise<string | null> {
   });
 }
 
-export async function isAgentTmuxAlive(name: string, agent: SessionAgent): Promise<boolean> {
-  if (!await hasTmuxSession(name)) return false;
-  if (agent === 'copilot') return true;
-  const panes = await getTmuxPanes(name);
-  return [OPENCODE_SERVER, OPENCODE_AGENT].every(
+function agentPanesAlive(panes: TmuxPane[], agent: SessionAgent): boolean {
+  return agent === 'copilot' || [OPENCODE_SERVER, OPENCODE_AGENT].every(
     (window) => panes.some((pane) => pane.window === window && !pane.dead),
   );
+}
+
+export async function isAgentTmuxAlive(name: string, agent: SessionAgent, tmux?: TmuxSnapshot): Promise<boolean> {
+  if (tmux) {
+    const session = tmux.get(name);
+    return session !== undefined && agentPanesAlive(session.panes, agent);
+  }
+  if (!await hasTmuxSession(name)) return false;
+  return agent === 'copilot' || agentPanesAlive(await getTmuxPanes(name), agent);
 }
 
 async function allocateOpenCodePort(): Promise<number> {

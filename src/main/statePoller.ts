@@ -1,17 +1,17 @@
 import { Session, SessionState } from './types';
 import {
-  tmuxSessionName, listSmithSessions, capturePane, ANSI_RE,
-  getOpenCodeConnection, isAgentTmuxAlive,
+  tmuxSessionName, snapshotTmux, capturePane, ANSI_RE,
+  getOpenCodeConnection, isAgentTmuxAlive, TmuxSnapshot,
 } from './tmux';
 import { getOpenCodeState } from './opencode';
 
 export type PollableSession = Pick<Session, 'id' | 'state' | 'agent' | 'agentSessionId' | 'workingDir'>;
 
-export async function readSessionState(session: PollableSession): Promise<SessionState | null> {
+export async function readSessionState(session: PollableSession, tmux?: TmuxSnapshot): Promise<SessionState | null> {
   const name = tmuxSessionName(session.id);
   if (session.agent === 'opencode') {
     if (!session.agentSessionId) throw new Error('OpenCode conversation has not been recorded');
-    return getOpenCodeState(await getOpenCodeConnection(name, session.workingDir), session.agentSessionId);
+    return getOpenCodeState(await getOpenCodeConnection(name, session.workingDir, tmux), session.agentSessionId);
   }
   const content = await capturePane(name);
   return content ? detectStateFromPane(content) : null;
@@ -24,14 +24,14 @@ export class StatePoller {
   private getSessionIds: () => PollableSession[];
   private onStateChange: (id: string, state: SessionState) => void;
   private onDied: (id: string) => void | Promise<void>;
-  private onReap: (liveNames?: Set<string>) => Promise<void>;
+  private onReap: (tmux: TmuxSnapshot) => Promise<void>;
 
   constructor(opts: {
     pollMs: number;
     getSessionIds: () => PollableSession[];
     onStateChange: (id: string, state: SessionState) => void;
     onDied: (id: string) => void | Promise<void>;
-    onReap: (liveNames?: Set<string>) => Promise<void>;
+    onReap: (tmux: TmuxSnapshot) => Promise<void>;
   }) {
     this.pollMs = opts.pollMs;
     this.getSessionIds = opts.getSessionIds;
@@ -59,33 +59,24 @@ export class StatePoller {
     this.polling = true;
     try {
       const sessions = this.getSessionIds();
-      let liveNames: Set<string> | undefined;
+      const tmux = await snapshotTmux();
 
-      if (sessions.length > 0) {
-        const liveTmux = await listSmithSessions();
-        liveNames = new Set(liveTmux.map((s) => s.name));
-
-        const names = liveNames;
-        await Promise.all(sessions.map(async (session) => {
-          try {
-            const name = tmuxSessionName(session.id);
-            if (!names.has(name) ||
-                (session.agent === 'opencode' && !await isAgentTmuxAlive(name, session.agent))) {
-              await this.onDied(session.id);
-              return;
-            }
-            const state = await readSessionState(session);
-            if (state && state !== session.state) this.onStateChange(session.id, state);
-          } catch (error) {
-            console.error(`[StatePoller] Could not poll session ${session.id}`, error);
+      await Promise.all(sessions.map(async (session) => {
+        try {
+          if (!await isAgentTmuxAlive(tmuxSessionName(session.id), session.agent, tmux)) {
+            await this.onDied(session.id);
+            return;
           }
-        }));
-      }
+          const state = await readSessionState(session, tmux);
+          if (state && state !== session.state) this.onStateChange(session.id, state);
+        } catch (error) {
+          console.error(`[StatePoller] Could not poll session ${session.id}`, error);
+        }
+      }));
 
       // Always reap, even with no pollable sessions — otherwise a user whose
       // sessions are all archived would never have them demoted to cold.
-      // Reuse the tmux listing above when we already have it.
-      await this.onReap(liveNames);
+      await this.onReap(tmux);
     } catch (error) {
       console.error('[StatePoller] Poll failed', error);
     } finally {

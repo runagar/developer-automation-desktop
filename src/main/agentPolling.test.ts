@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readSessionState, StatePoller } from './statePoller';
-import { capturePane, getOpenCodeConnection, isAgentTmuxAlive, listSmithSessions } from './tmux';
+import { capturePane, getOpenCodeConnection, isAgentTmuxAlive, snapshotTmux, TmuxSnapshot } from './tmux';
 import { getOpenCodeState } from './opencode';
 import type { PollableSession } from './statePoller';
 
@@ -10,7 +10,7 @@ vi.mock('./tmux', () => ({
   capturePane: vi.fn(),
   getOpenCodeConnection: vi.fn(),
   isAgentTmuxAlive: vi.fn(),
-  listSmithSessions: vi.fn(),
+  snapshotTmux: vi.fn(),
 }));
 vi.mock('./opencode', () => ({ getOpenCodeState: vi.fn() }));
 
@@ -18,6 +18,10 @@ const openCode: PollableSession = {
   id: 'open', agent: 'opencode', agentSessionId: 'ses_original', workingDir: '/work', state: 'running',
 };
 const copilot: PollableSession = { ...openCode, id: 'copilot', agent: 'copilot', agentSessionId: null };
+const tmux: TmuxSnapshot = new Map([
+  ['smith-open', { identity: '1:$1', panes: [] }],
+  ['smith-copilot', { identity: '1:$2', panes: [] }],
+]);
 let poller: StatePoller | undefined;
 
 beforeEach(() => {
@@ -26,10 +30,7 @@ beforeEach(() => {
   vi.mocked(getOpenCodeState).mockResolvedValue('awaiting');
   vi.mocked(capturePane).mockResolvedValue('/ commands');
   vi.mocked(isAgentTmuxAlive).mockResolvedValue(true);
-  vi.mocked(listSmithSessions).mockResolvedValue([
-    { name: 'smith-open', activity: 0, attached: 0 },
-    { name: 'smith-copilot', activity: 0, attached: 0 },
-  ]);
+  vi.mocked(snapshotTmux).mockResolvedValue(tmux);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
@@ -76,7 +77,23 @@ describe('agent-specific polling', () => {
     // Then
     expect(onStateChange).toHaveBeenCalledExactlyOnceWith('copilot', 'idle');
     expect(onDied).not.toHaveBeenCalled();
-    expect(onReap).toHaveBeenCalledWith(new Set(['smith-open', 'smith-copilot']));
+    expect(onReap).toHaveBeenCalledWith(tmux);
+  });
+
+  it('answers every session from one tmux snapshot per poll', async () => {
+    // Given
+    poller = new StatePoller({
+      pollMs: 3000, getSessionIds: () => [openCode, copilot], onStateChange: vi.fn(), onDied: vi.fn(),
+      onReap: vi.fn().mockResolvedValue(undefined),
+    });
+    poller.start();
+    // When
+    await vi.advanceTimersByTimeAsync(3000);
+    // Then
+    expect(snapshotTmux).toHaveBeenCalledOnce();
+    expect(isAgentTmuxAlive).toHaveBeenCalledWith('smith-open', 'opencode', tmux);
+    expect(isAgentTmuxAlive).toHaveBeenCalledWith('smith-copilot', 'copilot', tmux);
+    expect(getOpenCodeConnection).toHaveBeenCalledExactlyOnceWith('smith-open', '/work', tmux);
   });
 
   it('treats a missing OpenCode server or terminal as death even if tmux itself is still alive', async () => {

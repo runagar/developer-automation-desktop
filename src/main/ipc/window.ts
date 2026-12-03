@@ -111,7 +111,7 @@ export function registerWindowHandlers(
           getSessionIds: () => sessionManager.getPollableSessions(),
           onStateChange: (id, state) => sessionManager.handleStateChange(id, state),
           onDied: (id) => sessionManager.handleDied(id),
-          onReap: (liveNames) => sessionManager.reapArchivedSessions(liveNames),
+          onReap: (tmux) => sessionManager.reapArchivedSessions(tmux),
         });
         statePoller.start();
       }

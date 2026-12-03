@@ -6,7 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionManager } from './sessions';
-import { createTmuxSession, hasTmuxSession, isAgentTmuxAlive, isLegacyOpenCodeRuntime, killTmuxSession, listSmithSessions, tmuxSessionName } from './tmux';
+import { createTmuxSession, hasTmuxSession, isAgentTmuxAlive, isLegacyOpenCodeRuntime, killTmuxSession, listSmithSessions, snapshotTmux, tmuxSessionName, TmuxSnapshot } from './tmux';
 import { readSessionState } from './statePoller';
 import type { CreateSessionOptions } from './types';
 
@@ -26,6 +26,7 @@ vi.mock('./tmux', () => ({
   isLegacyOpenCodeRuntime: vi.fn(),
   killTmuxSession: vi.fn(),
   listSmithSessions: vi.fn(),
+  snapshotTmux: vi.fn(),
 }));
 vi.mock('./statePoller', () => ({ readSessionState: vi.fn() }));
 
@@ -44,6 +45,8 @@ beforeEach(async () => {
   vi.mocked(isLegacyOpenCodeRuntime).mockResolvedValue(false);
   vi.mocked(listSmithSessions).mockImplementation(async () =>
     [...live].map((name) => ({ name, activity: 0, attached: 0 })));
+  vi.mocked(snapshotTmux).mockImplementation(async () =>
+    new Map([...live].map((name) => [name, { identity: name, panes: [] }])));
   vi.mocked(createTmuxSession).mockImplementation(async (id, _workingDir, options) => {
     if (options.agent === 'opencode') {
       options.onConversationCreated(options.agentSessionId ?? `ses_created${++created}`);
@@ -321,6 +324,19 @@ describe('OpenCode archive reaping', () => {
     expect(manager.getSession(session.id)).toMatchObject({
       warm: false, archived: true, agentSessionId: session.agentSessionId,
     });
+  });
+
+  it('asks tmux again before evicting a runtime the poll snapshot saw without its agent', async () => {
+    // Given
+    const session = await createReady({ workingDir: '/work' });
+    await manager.archiveSession(session.id);
+    const stale: TmuxSnapshot = new Map([[tmuxSessionName(session.id), { identity: 'stale', panes: [] }]]);
+    vi.mocked(isAgentTmuxAlive).mockImplementation(async (name, _agent, tmux) => tmux !== stale && live.has(name));
+    // When
+    await manager.reapArchivedSessions(stale);
+    // Then
+    expect(killTmuxSession).not.toHaveBeenCalled();
+    expect(manager.getSession(session.id)?.warm).toBe(true);
   });
 });
 

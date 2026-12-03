@@ -8,7 +8,7 @@ import { BrowserWindow } from 'electron';
 import {
   tmuxSessionName, hasTmuxSession, createTmuxSession,
   getSessionInfo, listSmithSessions, killTmuxSession, getPanePid, isAgentTmuxAlive,
-  isLegacyOpenCodeRuntime,
+  isLegacyOpenCodeRuntime, snapshotTmux, TmuxSnapshot,
 } from './tmux';
 import { PollableSession, readSessionState } from './statePoller';
 import { ensureWhitelistConfig } from './whitelist';
@@ -141,7 +141,7 @@ export class SessionManager {
 
     // Establish which archived sessions still have a live copilot tmux. A
     // previous run may have left some alive (e.g. a crash before eviction).
-    await this.reconcileWarmth();
+    await this.reconcileWarmth(await snapshotTmux());
 
     // Revive the tmux session behind every live row.
     // PTY attachment is deferred to renderer-driven ptyAttach calls.
@@ -502,8 +502,7 @@ export class SessionManager {
    * on its own, and a previous run may have left tmux sessions alive. Notifies
    * the renderer only when the set actually changed.
    */
-  private async reconcileWarmth(liveNames?: Set<string>): Promise<void> {
-    const live = liveNames ?? new Set((await listSmithSessions()).map((s) => s.name));
+  private async reconcileWarmth(tmux: TmuxSnapshot): Promise<void> {
     const archived = this.db.prepare(
       'SELECT id, agent FROM sessions WHERE archived = 1'
     ).all() as Array<{ id: string; agent: SessionAgent }>;
@@ -511,12 +510,14 @@ export class SessionManager {
     const next = new Set<string>();
     for (const { id, agent } of archived) {
       const name = tmuxSessionName(id);
-      if (!live.has(name)) continue;
+      if (!tmux.has(name)) continue;
       await this.withSessionLock(id, async () => {
         if (!this.getSession(id)?.archived) return;
-        if (agent === 'opencode' && await isLegacyOpenCodeRuntime(name)) await killTmuxSession(name);
-        else if (await isAgentTmuxAlive(name, agent)) next.add(id);
-        else await killTmuxSession(name);
+        if (await this.isWarmRuntime(name, agent, tmux) || await this.isWarmRuntime(name, agent, await snapshotTmux())) {
+          next.add(id);
+        } else {
+          await killTmuxSession(name);
+        }
       });
     }
 
@@ -528,6 +529,11 @@ export class SessionManager {
     this.notifyWarmth();
   }
 
+  private async isWarmRuntime(name: string, agent: SessionAgent, tmux: TmuxSnapshot): Promise<boolean> {
+    if (agent === 'opencode' && await isLegacyOpenCodeRuntime(name, tmux)) return false;
+    return isAgentTmuxAlive(name, agent, tmux);
+  }
+
   private notifyWarmth(): void {
     this.window?.webContents.send('sessions:warmthChanged', [...this.warmIds]);
   }
@@ -537,8 +543,9 @@ export class SessionManager {
    * outside the warm-session cap, by killing their copilot tmux session. The
    * shell tmux session is deliberately left running.
    */
-  async reapArchivedSessions(liveNames?: Set<string>): Promise<void> {
-    await this.reconcileWarmth(liveNames);
+  async reapArchivedSessions(tmux?: TmuxSnapshot): Promise<void> {
+    const live = tmux ?? await snapshotTmux();
+    await this.reconcileWarmth(live);
 
     const rows = this.db.prepare(
       `SELECT id, state, archived_at, agent, agent_session_id, working_dir FROM sessions
@@ -555,7 +562,7 @@ export class SessionManager {
         const fresh = await readSessionState({
           id: row.id, state: row.state as SessionState, agent: row.agent,
           agentSessionId: row.agent_session_id, workingDir: row.working_dir,
-        });
+        }, live);
         if (fresh && fresh !== row.state) {
           this.db.prepare('UPDATE sessions SET state = ? WHERE id = ? AND archived = 1')
             .run(fresh, row.id);

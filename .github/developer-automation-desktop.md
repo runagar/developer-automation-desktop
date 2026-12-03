@@ -612,7 +612,10 @@ Order matters: `awaiting` is checked first because a modal hides the working/pro
 - ~3 second latency on state changes (acceptable since indicators are informational).
 - No chunk-tail bridging needed — `capture-pane` returns complete lines.
 - The polling loop is managed by `StatePoller`, not `PtySession`. `poll()` holds a re-entrancy guard so a slow cycle cannot overlap the next tick.
-- The tick also drives the archived-session reaper via `onReap`, which **must run even when there are no pollable sessions** — otherwise a user whose sessions are all archived would never have them demoted. The poller passes its existing tmux listing to the reaper to avoid a second subprocess.
+- The tick also drives the archived-session reaper via `onReap`, which **must run even when there are no pollable sessions** — otherwise a user whose sessions are all archived would never have them demoted. The poller passes its tmux snapshot to the reaper to avoid a second subprocess.
+- **A tick reads tmux once, never once per session.** Spawning a child process blocks the Electron main thread for several milliseconds (fork plus waiting for exec), and that thread also handles window input. Three tmux calls per OpenCode session (`has-session`, `list-panes`, `show-environment`) froze it for 150–700 ms every 3 s with a handful of sessions, which made resizing the window unreliable (see *Window resizing (WSLg)*). `snapshotTmux()` lists every `smith-*` session with its panes in one `list-panes -a` call, and `isAgentTmuxAlive`, `getOpenCodeConnection`, `isLegacyOpenCodeRuntime` and `readSessionState` answer from it when it is passed in. Copilot's `capture-pane` is the only per-session subprocess left.
+- **A runtime's environment is read once per tmux session `identity`** (`<server pid>:<session id>`). The variables DAD creates a runtime with never change while that tmux session lives, and a session recreated under the same name gets a new identity, so the cache cannot serve another runtime's port or password. Lifecycle paths (create, revive, kill) call these functions without a snapshot and always ask tmux.
+- `reconcileWarmth` decides from the snapshot, which predates the session lock. A kill is irreversible, so a runtime the snapshot shows as not warm is checked again against a fresh snapshot first.
 
 ### Jira issue overview
 The Jira pane is a dashboard panel (`jira`) that displays issue details for a session. Multiple Jira panel instances can exist per session (unique among panel types — terminals and shells are limited to one linked panel per session), each linked to a specific session or following the active session (Default mode). Each Jira panel maintains its own issue state independently.
@@ -1046,6 +1049,14 @@ The interface is themed after the Fallout Pip-Boy terminal aesthetic:
 ### Mouse wheel scrolling (WSLg)
 
 **`src/main/index.ts` sets the Chromium switch `disable-high-precision-scrolling`, and it must stay.** Under WSLg the window runs on XWayland, whose pointer exposes XI2 scroll valuators. Chromium then ignores the legacy wheel-button events and scrolls from valuator deltas, but resets the valuator baseline on every pointer Enter and every XI2 slave-device switch (XWayland alternates its absolute and relative pointer devices as the mouse moves). The next notch only re-establishes the baseline and is dropped, so the first scroll after any mouse movement did nothing in every scrollable panel. The switch makes Chromium use the wheel-button events instead: a fixed step per notch that is never dropped. The trade-off is no sub-notch smooth scrolling from touchpads.
+
+### Window resizing (WSLg)
+
+The window is frameless, so it is resized from Chromium's own border: the outer 5 px inside the window (16 px along the edge at a corner). Pressing there makes Chromium send `_NET_WM_MOVERESIZE`, and WSLg's Weston starts the resize only if the button is still held when it reads that message. Under WSLg nothing outside the window reaches the app, even where the cursor already shows a resize arrow: that cursor is left over from the edge the pointer just crossed.
+
+**Keep the main process's thread free.** Chromium handles that press on the Electron main thread, the same thread that runs DAD's main-process JavaScript. Any stall there delays the resize request: a press released during the stall does nothing, and a drag during it makes the window jump to catch up. The cursor shape updates late as well, so the edge seems to move. Synchronous child-process spawns are the usual culprit (see *Session state detection*). `_NET_WM_PING` measures the thread's latency from outside: Chromium answers it on that thread, so a small X11 client that pings the window every 20 ms and times the replies shows every stall.
+
+**Known WSLg quirk, not DAD's:** when a resize ends with the pointer at the same place relative to the window (a top-left corner drag, or a perfectly straight drag of the left or top edge), Weston never tells XWayland the button was released. The next press in the window is then dropped, so that click does nothing. The click after it works normally.
 
 ### Menus and the top layer
 
