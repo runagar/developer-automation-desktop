@@ -191,6 +191,12 @@ The third functional Rest Room panel (R4). Every executed call gets its own clos
 
 **Expand-all and collapse-all** are two separate buttons, not one toggle — with the tree opening part-expanded, a single button's next action is not predictable from a glance. Expand-all reaches every level and refuses above 10,000 visible rows rather than hanging the renderer (there is no virtualisation); collapse-all writes an explicit empty set, so a deliberately collapsed tab does not spring back to the opening expansion. Icons mirror `ApiPickerPane`'s. Expansion state is owned by `RestResponsePane` (a map keyed by tab id) rather than by the tree, because the controls live in the pane header; the map entry is dropped when a tab closes.
 
+**Body search.** Ctrl+F within the focused, visible Response panel opens a search bar above the scrolling body; repeating it focuses and selects the query. It searches the active response's JSON keys and values, including collapsed descendants, or its raw text, using literal, case-insensitive partial matching. Response headers and binary/empty/loading/error placeholders are excluded. All visible occurrences are highlighted, and Enter / Shift+Enter or the arrow buttons navigate matches with wraparound and scroll the active match into view. Escape or the close button closes search and restores body focus. Switching response tabs closes and resets search; nothing is persisted.
+
+- **Expansion is temporary.** `utils/responseSearch.ts` indexes the full structural row list independently of visibility, then reveals only the active match's ancestors on top of the saved expansion. It never writes those temporary ids back to the per-tab map, so closing search restores the user's expansion choices.
+- **The row budget still applies.** If revealing a match would exceed 10,000 visible rows, the body switches to raw-text search with a notice until search closes. Match counts then refer to the displayed raw text, not the tree fields.
+- **Search is shared with the PR Diff.** `SearchBar` owns the controls and input focus, `utils/textSearch.ts` owns literal matching and syntax-preserving token splitting, and `.search-bar__*` / `.search-match*` styles live in `pipboy.css`. `SearchHighlights` renders response text without changing link behavior or copied content; Diff keeps its syntax-aware rendering.
+
 **Also shown:** a collapsible response-headers section, collapsed by default (`X-Log-Token` is the correlation id used for log lookups across this estate), and a copy button using the existing `window.dad.clipboardWrite`.
 
 ### PULL! tab
@@ -281,7 +287,7 @@ Header, subtab strip (`OVERVIEW` / `COMMITS` / `DIFF`) and the actions that appl
 
 **Diff.** File tree with base names only (a name cut off by the panel width shows in full on hover — the name, not the path), single-directory chains compressed, comment counts per file, and viewed state — synced to GitHub in full-PR mode, tracked locally per commit otherwise (`viewerViewedState` is defined against the full PR diff only). An unviewed file's name is **bold**, and so is every folder holding at least one (`dirPathsContaining` in `utils/fileTree.ts`); file rows are indented past the folder chevron column so their names line up with folder names. Selecting a file — by click, auto-advance or `openFileInDiff` — expands its collapsed ancestor folders and scrolls its row into view. Comments are opened by a `[+]` that appears on line hover; **mousedown starts a drag**, so a click and a drag are one gesture and clicking the diff text never spawns a composer. Drags are clamped to one hunk. Inline threads and composers render beneath their line, in the right-hand column in split view. `toSplitRows` puts the **same `DiffLine` object** on both sides of a context row, so anything collected per side must be de-duplicated or every thread on an unchanged line appears twice.
 
-**File search.** Ctrl+F within the focused diff panel opens and focuses a search bar at the top right of the sticky file header. It searches the displayed file's diff lines for literal, case-insensitive partial matches, highlighting every occurrence and scrolling the active match into view. Enter / Shift+Enter and the arrow buttons navigate matches with wraparound; Escape or the close button closes search and restores file focus. Repeating Ctrl+F selects the query. Unified and split views share match counts, counting unchanged context only once even though split view highlights both copies. `utils/diffSearch.ts` finds matches and splits syntax tokens without losing their text or colouring.
+**File search.** Ctrl+F within the focused diff panel opens and focuses a search bar at the top right of the sticky file header. It searches the displayed file's diff lines for literal, case-insensitive partial matches, highlighting every occurrence and scrolling the active match into view. Enter / Shift+Enter and the arrow buttons navigate matches with wraparound; Escape or the close button closes search and restores file focus. Repeating Ctrl+F selects the query. Unified and split views share match counts, counting unchanged context only once even though split view highlights both copies. `utils/diffSearch.ts` indexes diff lines using the shared matcher in `utils/textSearch.ts`, which also splits syntax tokens without losing their text or colouring. The controls are the shared `SearchBar` used by REST Response.
 
 **Syntax highlighting.** Diff text is coloured after IntelliJ's dark scheme (`--c-syn-*` in `pipboy.css`, shared by both themes like `--c-code-fg`); an added or removed line is marked by its background wash alone, with the `+`/`-` marker keeping the hue. `utils/diffSyntax.ts` picks the grammar by file name from `@codemirror/language-data` (loaded lazily, cached per language — `useDiffSyntax` renders plain text until it arrives) and highlights with Lezer outside any editor. Tokens are keyed by `DiffLine`, and `DiffFileView` memoizes the token spans and search highlights, so a drag's re-renders reuse them.
 - **Each hunk is parsed per side.** The pre-image (context + deletions) and post-image (context + additions) are each coherent source, where the interleaved unified view is not; context lines take the post-image tokens. Hunks are parsed apart so a construct left open at the end of one cannot swallow the next.
@@ -981,8 +987,10 @@ Renderer process
 ├── TabStrip             shared closable tab strip (Notes, REST Response): tool-tab look, first-visible-tab snapping, ▼ list of hidden tabs, rename
 ├── ApiPickerPane        service/version/operation drill-down with live search (R2)
 ├── RestCrafterPane      URL bar, environment selector, HEADERS/PARAMETERS/BODY tabs, CodeMirror JSON body
-├── RestResponsePane     response tabs, status line, collapsible headers, tree or raw body
-├── ResponseTree         the flattened JSON tree rows: +/- toggles, striping, clickable links
+├── RestResponsePane     response tabs, status line, collapsible headers, tree or raw body, full-body Ctrl+F search
+├── ResponseTree         the flattened JSON tree rows: +/- toggles, striping, clickable links, search highlights
+├── SearchBar            shared Diff/REST search input, match count, navigation and close controls
+├── SearchHighlights     response key/value/raw-text highlights using the shared text-search token splitter
 ├── PanelErrorBoundary   per-panel error boundary with retry
 ├── StateIndicator       idle / running / awaiting / dead pill
 ├── ConfirmDialog        modal confirmation for destructive actions
@@ -1092,6 +1100,7 @@ Requires Chromium 114+ (Popover API) and 125+ (anchor positioning); Electron 33 
 | **Right-click** (session in list) | Context menu: New Panel (Terminal/Shell/Jira/Notes), Rename |
 | **Right-click** (PR in list, PR viewer title) | Context menu: Copy link to GitHub |
 | **Ctrl+n** | New session |
+| **Ctrl+f** | Search the focused PR Diff file or REST Response body; Enter / Shift+Enter navigate, Escape closes |
 | **Ctrl+c** | Copy selection to clipboard (if text is selected); otherwise send SIGINT |
 | **Ctrl+v** | Paste from clipboard |
 | **Shift+Arrow** | Extend text selection (xterm-level) |

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parsePatch } from '../../main/githubDiff';
-import { findDiffMatches, splitSearchTokens } from './diffSearch';
+import { findDiffMatches } from './diffSearch';
+import { splitSearchTokens } from './textSearch';
 
 describe('diff search', () => {
   it('finds case-insensitive partial matches in context, removed and added lines across hunks', () => {

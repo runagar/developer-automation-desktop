@@ -1,10 +1,14 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronsDownUp, ChevronsUpDown, ChevronDown, ChevronRight, Copy } from 'lucide-react';
 import { cn } from '../utils/cn';
 import { usePanelFocus } from '../dashboard/usePanelFocus';
 import { ResponseTab, useRestStore } from '../stores/restStore';
 import { allExpandableIds, buildRows, classifyBody, topLevelExpandableIds } from '../stores/responseTree';
+import { findResponseMatches, revealResponseMatch } from '../utils/responseSearch';
+import { findTextMatches } from '../utils/textSearch';
 import ResponseTree from './ResponseTree';
+import SearchBar from './SearchBar';
+import SearchHighlights from './SearchHighlights';
 import TabStrip from './TabStrip';
 import './RestResponsePane.css';
 
@@ -27,6 +31,7 @@ function statusLabel(tab: ResponseTab): string {
 /** REST Response body — one tab per executed call. */
 export default function RestResponsePane(): React.ReactElement {
   const rootRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   usePanelFocus(rootRef);
 
   const responses = useRestStore((s) => s.responses);
@@ -41,6 +46,11 @@ export default function RestResponsePane(): React.ReactElement {
   const [expandedByTab, setExpandedByTab] = useState<Record<string, Set<string>>>({});
   const [headersOpen, setHeadersOpen] = useState(false);
   const [expandNotice, setExpandNotice] = useState<string | null>(null);
+  const [searchResponseId, setSearchResponseId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [activeMatch, setActiveMatch] = useState(0);
+  const [searchRequest, setSearchRequest] = useState(0);
+  const [rawSearch, setRawSearch] = useState(false);
 
   const active = responses.find((r) => r.id === activeResponseId) ?? null;
 
@@ -53,6 +63,34 @@ export default function RestResponsePane(): React.ReactElement {
     if (!active?.result || !active.result.ok) return null;
     return classifyBody(active.result.body, active.result.headers, active.result.truncated);
   }, [active]);
+
+  const searchable = view?.kind === 'tree' || view?.kind === 'raw';
+  const searchOpen = searchable && searchResponseId !== null && searchResponseId === activeResponseId;
+  const searchTargetRef = useRef({ searchable, activeResponseId });
+  searchTargetRef.current = { searchable, activeResponseId };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!event.ctrlKey || event.altKey || event.key.toLowerCase() !== 'f') return;
+      const root = rootRef.current;
+      const panel = root?.closest('[data-panel-id]') ?? root;
+      const target = searchTargetRef.current;
+      if (!root || root.offsetParent === null || !target.searchable || !panel?.contains(document.activeElement)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSearchResponseId(target.activeResponseId);
+      setSearchRequest((request) => request + 1);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    setSearchResponseId(null);
+    setQuery('');
+    setActiveMatch(0);
+    setRawSearch(false);
+  }, [activeResponseId]);
 
   // A response opens with its top level expanded — the shape of the payload is
   // what anyone reads first — and everything below it collapsed. The default is
@@ -70,10 +108,51 @@ export default function RestResponsePane(): React.ReactElement {
 
   const expanded = (activeResponseId && expandedByTab[activeResponseId]) || defaultExpanded;
 
-  const rows = useMemo(
-    () => (view?.kind === 'tree' ? buildRows(view.data, expanded) : []),
-    [view, expanded]
+  const searchableRows = useMemo(
+    () => (view?.kind === 'tree' && searchOpen && !rawSearch
+      ? buildRows(view.data, new Set(allExpandableIds(view.data))) : []),
+    [view, searchOpen, rawSearch]
   );
+  const treeSearch = useMemo(
+    () => findResponseMatches(searchableRows, searchOpen ? query : ''),
+    [searchableRows, searchOpen, query]
+  );
+  const matchRowId = treeSearch.matches[treeSearch.count ? activeMatch % treeSearch.count : 0]?.rowId;
+  const revealed = useMemo(
+    () => (view?.kind === 'tree'
+      ? revealResponseMatch(view.data, expanded, matchRowId, MAX_EXPAND_ALL_ROWS) : null),
+    [view, expanded, matchRowId]
+  );
+  const rawFallback = searchOpen && (rawSearch || revealed?.tooLarge === true);
+  const showRaw = view?.kind === 'raw' || rawFallback;
+  const rawMatches = useMemo(
+    () => (searchOpen && showRaw ? findTextMatches(active?.result?.body ?? '', query) : []),
+    [searchOpen, showRaw, active, query]
+  );
+  const matchCount = showRaw ? rawMatches.length : treeSearch.count;
+  const currentMatch = matchCount && !(revealed?.tooLarge && !rawSearch) ? activeMatch % matchCount : 0;
+
+  useEffect(() => {
+    if (!revealed?.tooLarge) return;
+    setRawSearch(true);
+    setActiveMatch(0);
+  }, [revealed?.tooLarge]);
+
+  useEffect(() => {
+    if (!searchOpen) return;
+    bodyRef.current?.querySelector<HTMLElement>(`[data-search-match="${currentMatch}"]`)
+      ?.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }, [searchOpen, treeSearch, rawMatches, currentMatch, revealed, showRaw]);
+
+  const closeSearch = (): void => {
+    setSearchResponseId(null);
+    setRawSearch(false);
+    bodyRef.current?.focus({ preventScroll: true });
+  };
+
+  const moveMatch = (direction: number): void => {
+    if (matchCount) setActiveMatch((currentMatch + direction + matchCount) % matchCount);
+  };
 
   const toggle = useCallback((id: string) => {
     if (!activeResponseId) return;
@@ -252,16 +331,45 @@ export default function RestResponsePane(): React.ReactElement {
         <div className="rest-response-pane__notice">{view.notice}</div>
       )}
 
-      <div className="rest-response-pane__body">
-        {view?.kind === 'tree' && (
+      {rawFallback && (
+        <div className="rest-response-pane__notice">
+          Revealing this match would exceed the tree row limit — searching raw text instead.
+          {' '}Close search to return to the tree.
+        </div>
+      )}
+
+      {searchOpen && (
+        <div className="rest-response-pane__search">
+          <SearchBar
+            label="response body"
+            placeholder="Find in response..."
+            query={query}
+            count={matchCount}
+            currentMatch={currentMatch}
+            focusRequest={searchRequest}
+            onQueryChange={(value) => { setQuery(value); setActiveMatch(0); }}
+            onMove={moveMatch}
+            onClose={closeSearch}
+          />
+        </div>
+      )}
+
+      <div className="rest-response-pane__body" ref={bodyRef} tabIndex={0}>
+        {view?.kind === 'tree' && !showRaw && revealed && (
           <ResponseTree
-            rows={rows}
-            expanded={expanded}
+            rows={revealed.rows}
+            expanded={revealed.expanded}
             onToggle={toggle}
             onFollowLink={(url) => { void followLink(url); }}
+            search={treeSearch}
+            activeMatch={currentMatch}
           />
         )}
-        {view?.kind === 'raw' && <pre className="rest-response-pane__raw">{result?.body}</pre>}
+        {showRaw && (
+          <pre className="rest-response-pane__raw">
+            <SearchHighlights text={result?.body ?? ''} matches={rawMatches} activeMatch={currentMatch} />
+          </pre>
+        )}
         {view?.kind === 'binary' && (
           <div className="rest-response-pane__placeholder">
             {view.contentType} — {view.bytes.toLocaleString()} bytes, not displayed.

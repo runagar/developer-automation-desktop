@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, ChevronUp, Eye, EyeClosed, MessageSquareText, Plus, X } from 'lucide-react';
+import { Eye, EyeClosed, MessageSquareText, Plus } from 'lucide-react';
 import { PrCommentAnchor, PrDiffFile, PrLineCommentAnchor, PrReviewThread } from '../../main/types';
 import {
   DiffLine, DiffHunk, DiffSide, MissingPatchReason, anchorForLine, anchorForRange, lineMatchesAnchor,
@@ -9,9 +9,11 @@ import { DiffLineSelection, DiffViewMode, useGitHubStore } from '../stores/githu
 import { useDiffSyntax } from '../hooks/useDiffSyntax';
 import { cn } from '../utils/cn';
 import { DiffSyntax } from '../utils/diffSyntax';
-import { DiffSearch, findDiffMatches, splitSearchTokens } from '../utils/diffSearch';
+import { DiffSearch, findDiffMatches } from '../utils/diffSearch';
+import { splitSearchTokens } from '../utils/textSearch';
 import CommentThread from './CommentThread';
 import CommentComposer from './CommentComposer';
+import SearchBar from './SearchBar';
 
 /**
  * `pr` comments anywhere in the full PR diff. `commit` comments on one
@@ -66,7 +68,7 @@ function renderSyntax(
         <span key={i} className={token.kind ? `pr-diff__tok pr-diff__tok--${token.kind}` : undefined}>
           {token.matchIndex === null ? token.text : (
             <mark
-              className={cn('pr-diff__match', token.matchIndex === activeMatch && 'pr-diff__match--active')}
+              className={cn('search-match', token.matchIndex === activeMatch && 'search-match--active')}
               data-search-match={token.matchIndex}
             >{token.text}</mark>
           )}
@@ -96,7 +98,6 @@ export default function DiffFileView({
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [activeMatch, setActiveMatch] = useState(0);
-  const searchInputRef = useRef<HTMLInputElement>(null);
   const fileRef = useRef<HTMLDivElement>(null);
   const search = useMemo(() => findDiffMatches(parsed.hunks, searchOpen ? query : ''), [parsed, searchOpen, query]);
   const currentMatch = search.count ? activeMatch % search.count : 0;
@@ -108,13 +109,7 @@ export default function DiffFileView({
   useEffect(() => {
     if (!searchRequest) return;
     setSearchOpen(true);
-    searchInputRef.current?.focus();
-    searchInputRef.current?.select();
   }, [searchRequest]);
-
-  useEffect(() => {
-    if (searchOpen) searchInputRef.current?.focus();
-  }, [searchOpen]);
 
   useEffect(() => {
     fileRef.current?.querySelector<HTMLElement>(`[data-search-match="${currentMatch}"]`)
@@ -215,45 +210,17 @@ export default function DiffFileView({
         </div>
         <div className="pr-diff__file-actions">
           {searchOpen && (
-            <div
-              className="pr-diff__search"
-              role="search"
-              aria-label="Search file diff"
-              onKeyDown={(e) => {
-                if (e.key !== 'Escape') return;
-                e.preventDefault();
-                e.stopPropagation();
-                closeSearch();
-              }}
-            >
-              <input
-                ref={searchInputRef}
-                className="pr-diff__search-input"
-                aria-label="Find in file diff"
-                placeholder="Find in file..."
-                value={query}
-                onChange={(e) => { setQuery(e.target.value); setActiveMatch(0); }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    moveMatch(e.shiftKey ? -1 : 1);
-                  }
-                }}
-              />
-              <span className="pr-diff__search-count" role="status">
-                {search.count ? `${currentMatch + 1}/${search.count}` : '0/0'}
-              </span>
-              <button className="btn btn--micro" title="Previous match (Shift+Enter)" disabled={!search.count} onClick={() => moveMatch(-1)}>
-                <ChevronUp size={14} />
-              </button>
-              <button className="btn btn--micro" title="Next match (Enter)" disabled={!search.count} onClick={() => moveMatch(1)}>
-                <ChevronDown size={14} />
-              </button>
-              <button className="btn btn--micro" title="Close search (Escape)" onClick={closeSearch}>
-                <X size={14} />
-              </button>
-            </div>
+            <SearchBar
+              label="file diff"
+              placeholder="Find in file..."
+              query={query}
+              count={search.count}
+              currentMatch={currentMatch}
+              focusRequest={searchRequest}
+              onQueryChange={(value) => { setQuery(value); setActiveMatch(0); }}
+              onMove={moveMatch}
+              onClose={closeSearch}
+            />
           )}
           {commentMode && !fileComposerOpen && (
             <button

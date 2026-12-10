@@ -1,12 +1,16 @@
 import React from 'react';
 import { cn } from '../utils/cn';
 import { TreeRow } from '../stores/responseTree';
+import { ResponseSearch } from '../utils/responseSearch';
+import SearchHighlights from './SearchHighlights';
 
 interface Props {
   rows: TreeRow[];
   expanded: Set<string>;
   onToggle: (id: string) => void;
   onFollowLink: (url: string) => void;
+  search: ResponseSearch;
+  activeMatch: number;
 }
 
 /** How a collapsed container hints at what it holds. */
@@ -23,13 +27,14 @@ function summaryOf(row: TreeRow): string {
  * correct as nodes are expanded and collapsed.
  */
 export default function ResponseTree({
-  rows, expanded, onToggle, onFollowLink,
+  rows, expanded, onToggle, onFollowLink, search, activeMatch,
 }: Props): React.ReactElement {
   return (
     <div className="rest-response-pane__tree">
       {rows.map((row, index) => {
         const expandable = row.kind === 'object' || row.kind === 'array';
         const isOpen = expandable && expanded.has(row.id);
+        const matches = search.byRow.get(row.id);
 
         return (
           <div
@@ -46,7 +51,11 @@ export default function ResponseTree({
             {expandable && (
               <span className="rest-response-pane__marker">{isOpen ? '-' : '+'}</span>
             )}
-            {row.label && <span className="rest-response-pane__key">{row.label}</span>}
+            {row.label && (
+              <span className="rest-response-pane__key">
+                <SearchHighlights text={row.label} matches={matches?.label} activeMatch={activeMatch} />
+              </span>
+            )}
 
             {row.kind === 'scalar' && (
               row.isLink ? (
@@ -57,15 +66,19 @@ export default function ResponseTree({
                   onClick={(e) => { e.stopPropagation(); onFollowLink(row.value ?? ''); }}
                   title={`Send a GET to ${row.value}`}
                 >
-                  {row.value}
+                  <SearchHighlights text={row.value ?? ''} matches={matches?.value} activeMatch={activeMatch} />
                 </button>
               ) : (
-                <span className="rest-response-pane__value">{row.value}</span>
+                <span className="rest-response-pane__value">
+                  <SearchHighlights text={row.value ?? ''} matches={matches?.value} activeMatch={activeMatch} />
+                </span>
               )
             )}
 
             {row.kind === 'empty' && (
-              <span className="rest-response-pane__value">{row.value}</span>
+              <span className="rest-response-pane__value">
+                <SearchHighlights text={row.value ?? ''} matches={matches?.value} activeMatch={activeMatch} />
+              </span>
             )}
 
             {expandable && !isOpen && (
