@@ -25,6 +25,10 @@ export const PAGE_SIZE = 100;
  */
 const MAX_REST_PAGES = 30;
 
+const UNAVAILABLE_STATUS = /\bHTTP (50[234])\b/;
+
+const UNAVAILABLE_RETRY_DELAYS_MS = [1000, 3000];
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -53,6 +57,15 @@ export class GitHubRateLimitError extends Error {
     super(when ? `Rate limited — retry at ${when}` : 'Rate limited — retry shortly');
     this.name = 'GitHubRateLimitError';
     this.resetAt = resetAt;
+  }
+}
+
+export class GitHubServerError extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super(`GitHub is not responding (HTTP ${status}) — try again shortly`);
+    this.name = 'GitHubServerError';
+    this.status = status;
   }
 }
 
@@ -178,6 +191,9 @@ function mapExecError(failure: GhFailure): Error {
     return new GitHubRateLimitError(null);
   }
 
+  const serverStatus = UNAVAILABLE_STATUS.exec(stderr);
+  if (serverStatus) return new GitHubServerError(Number(serverStatus[1]));
+
   return new GitHubError(firstLine(stderr) || 'GitHub request failed');
 }
 
@@ -218,6 +234,27 @@ async function withResetTime(err: Error): Promise<Error> {
   }
 }
 
+async function retryWhileUnavailable<T>(attempt: () => Promise<T>): Promise<T> {
+  for (const delay of UNAVAILABLE_RETRY_DELAYS_MS) {
+    try {
+      return await attempt();
+    } catch (err) {
+      if (!(err instanceof GitHubServerError)) throw err;
+      console.log(`[github] HTTP ${err.status}, retrying in ${delay}ms`);
+      await sleep(delay);
+    }
+  }
+  return attempt();
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isMutation(document: string): boolean {
+  return /^\s*mutation\b/.test(document);
+}
+
 // ---------------------------------------------------------------------------
 // GraphQL
 // ---------------------------------------------------------------------------
@@ -246,6 +283,15 @@ export async function ghGraphql<T>(
   query: string,
   variables: Record<string, unknown> = {},
   options: GhGraphqlOptions = {}
+): Promise<T> {
+  const attempt = () => ghGraphqlOnce<T>(query, variables, options);
+  return isMutation(query) ? attempt() : retryWhileUnavailable(attempt);
+}
+
+async function ghGraphqlOnce<T>(
+  query: string,
+  variables: Record<string, unknown>,
+  options: GhGraphqlOptions
 ): Promise<T> {
   const { stdout, failure } = await ghExecSettled(['api', 'graphql', '--input', '-'], {
     stdin: JSON.stringify({ query, variables }),
@@ -297,7 +343,7 @@ export async function ghGraphql<T>(
 export async function ghRest<T>(path: string, options: GhExecOptions = {}): Promise<T> {
   let raw: string;
   try {
-    raw = await ghExec(['api', path], options);
+    raw = await retryWhileUnavailable(() => ghExec(['api', path], options));
   } catch (err) {
     throw await withResetTime(err as Error);
   }
@@ -314,7 +360,7 @@ export async function ghRest<T>(path: string, options: GhExecOptions = {}): Prom
 export async function ghRestPagedArray<T>(path: string, options: GhExecOptions = {}): Promise<T[]> {
   let raw: string;
   try {
-    raw = await ghExec(['api', path, '--paginate', '--slurp'], options);
+    raw = await retryWhileUnavailable(() => ghExec(['api', path, '--paginate', '--slurp'], options));
   } catch (err) {
     throw await withResetTime(err as Error);
   }
@@ -392,6 +438,7 @@ export function githubErrorMessage(err: unknown): string {
     err instanceof GitHubUnavailableError ||
     err instanceof GitHubAuthError ||
     err instanceof GitHubRateLimitError ||
+    err instanceof GitHubServerError ||
     err instanceof GitHubError
   ) {
     return err.message;

@@ -1,8 +1,8 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 import { execFile } from 'child_process';
 import {
-  GitHubAuthError, GitHubError, GitHubRateLimitError, GitHubUnavailableError,
-  __test__, ghGraphql, githubErrorMessage,
+  GitHubAuthError, GitHubError, GitHubRateLimitError, GitHubServerError, GitHubUnavailableError,
+  __test__, ghGraphql, ghRest, githubErrorMessage,
 } from './github';
 
 vi.mock('child_process', () => ({ execFile: vi.fn() }));
@@ -52,6 +52,30 @@ describe('mapExecError', () => {
 
   it('falls back to a generic message when stderr is empty', () => {
     expect(mapExecError({ stderr: '   ', code: '1' }).message).toBe('GitHub request failed');
+  });
+
+  it('maps a gateway timeout to a server error', () => {
+    // Given
+    const stderr = 'gh: HTTP 504';
+
+    // When
+    const err = mapExecError({ stderr, code: '1' });
+
+    // Then
+    expect(err).toBeInstanceOf(GitHubServerError);
+    expect((err as GitHubServerError).status).toBe(504);
+    expect(err.message).toBe('GitHub is not responding (HTTP 504) — try again shortly');
+  });
+
+  it('does not treat a 500 as GitHub being unavailable', () => {
+    // Given
+    const stderr = 'gh: HTTP 500';
+
+    // When
+    const err = mapExecError({ stderr, code: '1' });
+
+    // Then
+    expect(err).not.toBeInstanceOf(GitHubServerError);
   });
 });
 
@@ -202,5 +226,102 @@ describe('ghGraphql', () => {
     mockGh(JSON.stringify({ data: { viewer: { login: 'octocat' } } }), null);
 
     await expect(ghGraphql('query { x }')).resolves.toEqual({ viewer: { login: 'octocat' } });
+  });
+});
+
+describe('retry while GitHub is unavailable', () => {
+  interface GhReply { stdout: string; failure: Error | null; stderr: string }
+
+  const gatewayTimeout: GhReply = { stdout: '', failure: new Error('exit 1'), stderr: 'gh: HTTP 504' };
+
+  function mockGhReplies(...replies: GhReply[]): void {
+    const mock = vi.mocked(execFile);
+    mock.mockReset();
+    for (const reply of replies) {
+      mock.mockImplementationOnce(((
+        _cmd: unknown, _args: unknown, _opts: unknown, cb: (e: unknown, o: string, s: string) => void
+      ) => {
+        cb(reply.failure, reply.stdout, reply.stderr);
+        return { stdin: { end: () => undefined } };
+      }) as never);
+    }
+  }
+
+  async function settle<T>(promise: Promise<T>): Promise<T | unknown> {
+    const outcome = promise.catch((e: unknown) => e);
+    await vi.runAllTimersAsync();
+    return outcome;
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('retries a query after a gateway timeout', async () => {
+    // Given
+    vi.useFakeTimers();
+    mockGhReplies(
+      gatewayTimeout,
+      { stdout: JSON.stringify({ data: { viewer: { login: 'octocat' } } }), failure: null, stderr: '' }
+    );
+
+    // When
+    const result = await settle(ghGraphql('query { viewer { login } }'));
+
+    // Then
+    expect(result).toEqual({ viewer: { login: 'octocat' } });
+    expect(execFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives up after repeated gateway timeouts', async () => {
+    // Given
+    vi.useFakeTimers();
+    mockGhReplies(gatewayTimeout, gatewayTimeout, gatewayTimeout);
+
+    // When
+    const result = await settle(ghGraphql('query { viewer { login } }'));
+
+    // Then
+    expect(result).toBeInstanceOf(GitHubServerError);
+    expect(execFile).toHaveBeenCalledTimes(3);
+  });
+
+  it('never retries a mutation, which may already have been applied', async () => {
+    // Given
+    vi.useFakeTimers();
+    mockGhReplies(gatewayTimeout, gatewayTimeout);
+
+    // When
+    const result = await settle(ghGraphql('\nmutation Close { closePullRequest(input: {}) { clientMutationId } }'));
+
+    // Then
+    expect(result).toBeInstanceOf(GitHubServerError);
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not retry other failures', async () => {
+    // Given
+    vi.useFakeTimers();
+    mockGhReplies({ stdout: '', failure: new Error('exit 1'), stderr: 'gh: Not Found (HTTP 404)' });
+
+    // When
+    const result = await settle(ghGraphql('query { viewer { login } }'));
+
+    // Then
+    expect(result).toBeInstanceOf(GitHubError);
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a REST read after a gateway timeout', async () => {
+    // Given
+    vi.useFakeTimers();
+    mockGhReplies(gatewayTimeout, { stdout: JSON.stringify({ ahead_by: 2 }), failure: null, stderr: '' });
+
+    // When
+    const result = await settle(ghRest('repos/o/r/compare/a...b'));
+
+    // Then
+    expect(result).toEqual({ ahead_by: 2 });
+    expect(execFile).toHaveBeenCalledTimes(2);
   });
 });
