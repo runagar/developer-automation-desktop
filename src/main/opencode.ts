@@ -144,15 +144,27 @@ export async function getOpenCodeConversation(connection: OpenCodeConnection, id
   return conversation;
 }
 
+async function requestRunningBackgroundJobs(connection: OpenCodeConnection, sessionId: string): Promise<unknown> {
+  try {
+    return await requestOpenCode(connection, '/api/experimental/job', {
+      query: { sessionID: sessionId, descendants: 'true', status: 'running' },
+    });
+  } catch (error) {
+    if (error instanceof OpenCodeHttpError && error.status === 404) return { data: [] };
+    throw error;
+  }
+}
+
 export async function getOpenCodeState(connection: OpenCodeConnection, sessionId: string): Promise<SessionState> {
   validateOpenCodeSessionId(sessionId);
   const query = locationQuery(connection);
-  const [active, permissions, forms] = (await Promise.all([
+  const [active, permissions, forms, jobs] = (await Promise.all([
     requestOpenCode(connection, '/api/session/active'),
     requestOpenCode(connection, '/api/permission/request', { query }),
     requestOpenCode(connection, '/api/form', { query }),
+    requestRunningBackgroundJobs(connection, sessionId),
   ])).map(readData);
-  if (!isRecord(active) || !Array.isArray(permissions) || !Array.isArray(forms)) {
+  if (!isRecord(active) || !Array.isArray(permissions) || !Array.isArray(forms) || !Array.isArray(jobs)) {
     throw new Error('OpenCode returned invalid session status');
   }
   const busy = Object.entries(active).map(([id, status]) => {
@@ -161,6 +173,10 @@ export async function getOpenCodeState(connection: OpenCodeConnection, sessionId
       throw new Error('OpenCode returned an unknown session status');
     }
     return id;
+  });
+  const background = jobs.flatMap((job: unknown) => {
+    if (!isRecord(job)) throw new Error('OpenCode returned an invalid background job');
+    return job.status === 'running' ? [validateOpenCodeSessionId(job.sessionID)] : [];
   });
   const waiting = [...permissions, ...forms].map((request: unknown) => {
     if (!isRecord(request)) throw new Error('OpenCode returned an invalid input request');
@@ -184,7 +200,7 @@ export async function getOpenCodeState(connection: OpenCodeConnection, sessionId
   for (const id of new Set(waiting)) {
     if (await belongsToConversation(id)) return 'awaiting';
   }
-  for (const id of busy) {
+  for (const id of new Set([...busy, ...background])) {
     if (await belongsToConversation(id)) return 'running';
   }
   return 'idle';

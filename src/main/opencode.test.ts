@@ -25,6 +25,7 @@ beforeEach(() => {
     '/api/session/active': { data: {} },
     '/api/permission/request': { location: { directory: connection.workingDir }, data: [] },
     '/api/form': { location: { directory: connection.workingDir }, data: [] },
+    '/api/experimental/job': { data: [] },
   };
   vi.stubGlobal('fetch', fetchMock);
   fetchMock.mockImplementation(async (input) => {
@@ -127,6 +128,57 @@ describe('OpenCode state', () => {
     expect(state).toBe('running');
   });
 
+  it('reports an otherwise idle conversation as running while its background job works', async () => {
+    // Given
+    replies['/api/experimental/job'] = { data: [{ kind: 'shell', sessionID: 'ses_root', status: 'running' }] };
+    // When
+    const state = await getOpenCodeState(connection, 'ses_root');
+    // Then
+    expect(state).toBe('running');
+  });
+
+  it('reports a parent as running while a background job started by its subagent works', async () => {
+    // Given
+    replies['/api/experimental/job'] = { data: [{ kind: 'shell', sessionID: 'ses_child', status: 'running' }] };
+    replies['/api/session/ses_child'] = { data: { id: 'ses_child', parentID: 'ses_root' } };
+    // When
+    const state = await getOpenCodeState(connection, 'ses_root');
+    // Then
+    expect(state).toBe('running');
+  });
+
+  it('asks only for running background jobs of the conversation and its subagents', async () => {
+    // Given
+    const expected = { sessionID: 'ses_root', descendants: 'true', status: 'running' };
+    // When
+    await getOpenCodeState(connection, 'ses_root');
+    // Then
+    const url = requestedUrls('/api/experimental/job')[0];
+    expect(Object.fromEntries(url.searchParams)).toEqual(expected);
+  });
+
+  it('ignores finished background jobs and jobs belonging to another root', async () => {
+    // Given
+    replies['/api/experimental/job'] = { data: [
+      { kind: 'shell', sessionID: 'ses_root', status: 'completed' },
+      { kind: 'shell', sessionID: 'ses_other', status: 'running' },
+    ] };
+    replies['/api/session/ses_other'] = { data: { id: 'ses_other' } };
+    // When
+    const state = await getOpenCodeState(connection, 'ses_root');
+    // Then
+    expect(state).toBe('idle');
+  });
+
+  it('treats a server without the experimental background job endpoint as having no jobs', async () => {
+    // Given
+    replies['/api/experimental/job'] = new Response('', { status: 404 });
+    // When
+    const state = await getOpenCodeState(connection, 'ses_root');
+    // Then
+    expect(state).toBe('idle');
+  });
+
   it('lists pending permissions and forms for the session working directory', async () => {
     // Given
     const expected = connection.workingDir;
@@ -190,6 +242,8 @@ describe('OpenCode state', () => {
     ['/api/session/active', {}],
     ['/api/permission/request', { data: {} }],
     ['/api/form', { data: [{ id: 'missing session ID' }] }],
+    ['/api/experimental/job', { data: {} }],
+    ['/api/experimental/job', { data: [{ kind: 'shell', status: 'running' }] }],
   ])('does not turn a malformed %s response into idle', async (endpoint, payload) => {
     // Given
     replies[String(endpoint)] = payload;
