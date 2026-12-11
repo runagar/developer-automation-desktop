@@ -175,11 +175,11 @@ export default function TrackPrDialog({ onClose, onPick }: Props): React.ReactEl
         <div className="track-pr-dialog__controls">
           <span className="track-pr-dialog__label">REPOSITORY</span>
           <WorkspacePicker groups={groups} selected={workspace} onSelect={selectWorkspace} autoFocus />
-          <label className="track-pr-dialog__toggle">
+          <label className="checkbox-toggle">
             <input type="checkbox" checked={showDrafts} onChange={(e) => setShowDrafts(e.target.checked)} />
             show drafts
           </label>
-          <label className="track-pr-dialog__toggle">
+          <label className="checkbox-toggle">
             <input type="checkbox" checked={showClosed} onChange={(e) => setShowClosed(e.target.checked)} />
             show closed
           </label>

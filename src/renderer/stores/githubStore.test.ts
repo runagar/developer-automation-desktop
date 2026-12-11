@@ -1,7 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import {
   STALE_MS, canEditComment, diffRefKey, diffRefOptions, formatRef, isFileViewed, nextSelectedPath,
-  commentCountsByFile, parseOtherEntries, parseRef, pickWorkspace, reconcileOther, sameRef,
+  commentCountsByFile, parseHideDrafts, parseOtherEntries, parseRef, pickWorkspace, reconcileOther, sameRef,
   threadsForCommit, threadsForFile, useGitHubStore,
 } from './githubStore';
 import {
@@ -1132,6 +1132,92 @@ describe('syncListRow', () => {
     const before = useGitHubStore.getState().lists;
     useGitHubStore.getState().syncListRow(summaryFor('PR_UNKNOWN'));
     expect(useGitHubStore.getState().lists).toBe(before);
+  });
+});
+
+describe('hide-drafts preference', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    useGitHubStore.setState({ hideDrafts: { created: false, reviewing: false, other: false } });
+  });
+
+  it('shows drafts everywhere when nothing is stored', () => {
+    // Given
+    const raw = null;
+
+    // When
+    const hidden = parseHideDrafts(raw);
+
+    // Then
+    expect(hidden).toEqual({ created: false, reviewing: false, other: false });
+  });
+
+  it('reads each list independently and ignores anything that is not true', () => {
+    // Given
+    const raw = JSON.stringify({ created: true, reviewing: 'yes', other: 1, bogus: true });
+
+    // When
+    const hidden = parseHideDrafts(raw);
+
+    // Then
+    expect(hidden).toEqual({ created: true, reviewing: false, other: false });
+  });
+
+  it('shows drafts everywhere when the stored value is not JSON', () => {
+    // Given
+    const raw = '{not json';
+
+    // When
+    const hidden = parseHideDrafts(raw);
+
+    // Then
+    expect(hidden).toEqual({ created: false, reviewing: false, other: false });
+  });
+
+  it('persists the choice for one list without touching the others', () => {
+    // Given
+    const store: Record<string, string> = {};
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store[k] ?? null,
+      setItem: (k: string, v: string) => { store[k] = v; },
+    });
+
+    // When
+    useGitHubStore.getState().setHideDrafts('reviewing', true);
+
+    // Then
+    expect(useGitHubStore.getState().hideDrafts).toEqual({ created: false, reviewing: true, other: false });
+    expect(parseHideDrafts(store['dad-git-hide-drafts'])).toEqual({ created: false, reviewing: true, other: false });
+  });
+
+  it('still hides drafts when storage refuses the write', () => {
+    // Given
+    vi.stubGlobal('localStorage', {
+      getItem: () => null,
+      setItem: () => { throw new Error('quota exceeded'); },
+    });
+
+    // When
+    const set = (): void => useGitHubStore.getState().setHideDrafts('other', true);
+
+    // Then
+    expect(set).not.toThrow();
+    expect(useGitHubStore.getState().hideDrafts.other).toBe(true);
+  });
+
+  it('restores the stored choice on start', async () => {
+    // Given
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => (k === 'dad-git-hide-drafts' ? JSON.stringify({ created: true }) : null),
+      setItem: () => undefined,
+    });
+    vi.resetModules();
+
+    // When
+    const fresh = await import('./githubStore');
+
+    // Then
+    expect(fresh.useGitHubStore.getState().hideDrafts).toEqual({ created: true, reviewing: false, other: false });
   });
 });
 

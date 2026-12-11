@@ -388,6 +388,27 @@
   outline: 1px solid var(--c-bright);
 }
 
+/* --- Labelled checkbox (Track PR dialog filters, PR list "hide drafts") --- */
+.checkbox-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  color: var(--c-mid);
+  cursor: pointer;
+  user-select: none;
+}
+
+.checkbox-toggle:hover {
+  color: var(--c-bright);
+}
+
+.checkbox-toggle input {
+  margin: 0;
+  accent-color: var(--c-bright);
+  cursor: pointer;
+}
+
 /* --- Panel decoration --- */
 .panel {
   border: var(--panel-border);

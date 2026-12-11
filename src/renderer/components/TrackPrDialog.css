@@ -29,26 +29,6 @@
   color: var(--c-mid);
 }
 
-.track-pr-dialog__toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  font-size: 0.68rem;
-  color: var(--c-mid);
-  cursor: pointer;
-  user-select: none;
-}
-
-.track-pr-dialog__toggle:hover {
-  color: var(--c-bright);
-}
-
-.track-pr-dialog__toggle input {
-  margin: 0;
-  accent-color: var(--c-bright);
-  cursor: pointer;
-}
-
 .track-pr-dialog__list {
   flex: 1;
   min-height: 120px;

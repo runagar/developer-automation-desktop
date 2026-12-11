@@ -34,6 +34,7 @@ const MERGE_ACTION_KEY = 'dad-git-merge-action';
 const UPDATE_BRANCH_ACTION_KEY = 'dad-git-update-branch-action';
 const OTHER_KEY = 'dad-git-other-prs';
 const TRACK_PR_WORKSPACE_KEY = 'dad-git-track-pr-workspace';
+const HIDE_DRAFTS_KEY = 'dad-git-hide-drafts';
 /** A runaway-payload guard only: `OTHER` itself is uncapped. */
 const OTHER_LIMIT = 1024 * 1024;
 const REF_SEGMENT = /^[^/\s]+$/;
@@ -198,6 +199,32 @@ function loadTrackPrWorkspace(): string | null {
   }
 }
 
+export type PrHideDrafts = Record<PrListId, boolean>;
+
+export function parseHideDrafts(raw: string | null): PrHideDrafts {
+  const hidden: PrHideDrafts = { created: false, reviewing: false, other: false };
+  if (!raw) return hidden;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return hidden;
+    const p = parsed as Record<string, unknown>;
+    for (const list of Object.keys(hidden) as PrListId[]) {
+      hidden[list] = p[list] === true;
+    }
+    return hidden;
+  } catch {
+    return hidden;
+  }
+}
+
+function loadHideDrafts(): PrHideDrafts {
+  try {
+    return parseHideDrafts(localStorage.getItem(HIDE_DRAFTS_KEY));
+  } catch {
+    return parseHideDrafts(null);
+  }
+}
+
 /**
  * Compose `OTHER` from a list response.
  *
@@ -254,6 +281,7 @@ interface GitHubStore {
   otherUnavailable: string[];
   /** Workspace key last picked in the Track Pull Request dialog. */
   trackPrWorkspace: string | null;
+  hideDrafts: PrHideDrafts;
 
   // --- selection & detail ------------------------------------------------
   selection: PrRef | null;
@@ -333,6 +361,7 @@ interface GitHubStore {
   addOther: (candidate: PrCandidate) => void;
   removeOther: (id: string) => void;
   setTrackPrWorkspace: (key: string) => void;
+  setHideDrafts: (list: PrListId, hide: boolean) => void;
   select: (ref: PrRef | null) => void;
   reloadDetail: (background?: boolean) => Promise<void>;
   /** Unconditional background pass, driven by the poll interval. */
@@ -402,6 +431,7 @@ export const useGitHubStore = create<GitHubStore>((set, get) => ({
   otherEntries: loadOtherEntries(),
   otherUnavailable: [],
   trackPrWorkspace: loadTrackPrWorkspace(),
+  hideDrafts: loadHideDrafts(),
 
   selection: loadSelection(),
   detail: null,
@@ -511,6 +541,16 @@ export const useGitHubStore = create<GitHubStore>((set, get) => ({
       // A full quota only costs remembering the choice across restarts.
     }
     set({ trackPrWorkspace: key });
+  },
+
+  setHideDrafts(list, hide) {
+    const hideDrafts = { ...get().hideDrafts, [list]: hide };
+    try {
+      localStorage.setItem(HIDE_DRAFTS_KEY, JSON.stringify(hideDrafts));
+    } catch {
+      // A full quota only costs remembering the choice across restarts.
+    }
+    set({ hideDrafts });
   },
 
   /**

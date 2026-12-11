@@ -40,7 +40,8 @@
 }
 
 .pull-request-list__none,
-.pull-request-list__more {
+.pull-request-list__more,
+.pull-request-list__hidden {
   padding: 4px 8px 4px 20px;
   font-size: 0.68rem;
   letter-spacing: 0.1em;

@@ -51,12 +51,27 @@ function chipClass(tone: 'ok' | 'warn' | 'checking' | 'error' | 'neutral'): stri
   return `state-chip state-chip--${tone}`;
 }
 
+function isOpenDraft(item: PrListItem): boolean {
+  return item.state === 'OPEN' && item.isDraft;
+}
+
+interface DraftSplit {
+  rows: PrListItem[];
+  hiddenDrafts: number;
+}
+
+function withoutDrafts(items: PrListItem[], hide: boolean): DraftSplit {
+  if (!hide) return { rows: items, hiddenDrafts: 0 };
+  const rows = items.filter((item) => !isOpenDraft(item));
+  return { rows, hiddenDrafts: items.length - rows.length };
+}
+
 function Badges({ item }: { item: PrListItem }): React.ReactElement {
   const open = item.state === 'OPEN';
   return (
     <>
       {!open && <span className={chipClass('neutral')}>{item.state}</span>}
-      {open && item.isDraft && <span className={chipClass('neutral')}>DRAFT</span>}
+      {isOpenDraft(item) && <span className={chipClass('neutral')}>DRAFT</span>}
       {/* `warn` to match the viewer: a conflict is a state to fix, not a
           failed operation. */}
       {open && item.mergeable === 'CONFLICTING' && (
@@ -194,17 +209,43 @@ function EntryRow({ entry, unavailable, active, onSelect, onRemove }: EntryRowPr
   );
 }
 
+function HiddenDraftsNotice({ count }: { count: number }): React.ReactElement | null {
+  if (count === 0) return null;
+  return (
+    <div className="pull-request-list__hidden">
+      {count} draft{count === 1 ? '' : 's'} hidden
+    </div>
+  );
+}
+
+interface HideDraftsToggleProps {
+  list: PrListId;
+  hidden: boolean;
+  onChange: (list: PrListId, hide: boolean) => void;
+}
+
+function HideDraftsToggle({ list, hidden, onChange }: HideDraftsToggleProps): React.ReactElement {
+  return (
+    <label className="checkbox-toggle collapsible-section__action">
+      <input type="checkbox" checked={hidden} onChange={(e) => onChange(list, e.target.checked)} />
+      hide drafts
+    </label>
+  );
+}
+
 interface SearchedListProps {
   list: PrList;
+  split: DraftSplit;
   activeId: string | null;
   onSelect: (ref: PrRef) => void;
 }
 
-function SearchedList({ list, activeId, onSelect }: SearchedListProps): React.ReactElement {
+function SearchedList({ list, split, activeId, onSelect }: SearchedListProps): React.ReactElement {
+  const { rows, hiddenDrafts } = split;
   return (
     <>
-      {list.items.length === 0 && <div className="pull-request-list__none">nothing here</div>}
-      {list.items.map((item) => (
+      {rows.length === 0 && hiddenDrafts === 0 && <div className="pull-request-list__none">nothing here</div>}
+      {rows.map((item) => (
         <Row key={item.id} item={item} active={item.id === activeId} onSelect={onSelect} />
       ))}
       {list.more > 0 && (
@@ -212,32 +253,32 @@ function SearchedList({ list, activeId, onSelect }: SearchedListProps): React.Re
           {list.moreIsApproximate ? `≈${list.more} more` : `${list.more} more`}
         </div>
       )}
+      <HiddenDraftsNotice count={hiddenDrafts} />
     </>
   );
 }
 
 interface OtherListProps {
-  list: PrList;
-  entries: PrOtherEntry[];
+  split: DraftSplit;
+  unloaded: PrOtherEntry[];
   unavailable: string[];
   activeId: string | null;
   onSelect: (ref: PrRef) => void;
   onRemove: (id: string) => void;
 }
 
-function OtherList({ list, entries, unavailable, activeId, onSelect, onRemove }: OtherListProps): React.ReactElement {
-  const entryIds = new Set(entries.map((e) => e.id));
-  const rows = list.items.filter((item) => entryIds.has(item.id));
-  const rowIds = new Set(rows.map((item) => item.id));
+function OtherList({ split, unloaded, unavailable, activeId, onSelect, onRemove }: OtherListProps): React.ReactElement {
+  const { rows, hiddenDrafts } = split;
   const unavailableIds = new Set(unavailable);
+  const empty = rows.length === 0 && unloaded.length === 0 && hiddenDrafts === 0;
 
   return (
     <>
-      {entries.length === 0 && <div className="pull-request-list__none">nothing here</div>}
+      {empty && <div className="pull-request-list__none">nothing here</div>}
       {rows.map((item) => (
         <Row key={item.id} item={item} active={item.id === activeId} onSelect={onSelect} onRemove={onRemove} />
       ))}
-      {entries.filter((e) => !rowIds.has(e.id)).map((entry) => (
+      {unloaded.map((entry) => (
         <EntryRow
           key={entry.id}
           entry={entry}
@@ -247,6 +288,7 @@ function OtherList({ list, entries, unavailable, activeId, onSelect, onRemove }:
           onRemove={onRemove}
         />
       ))}
+      <HiddenDraftsNotice count={hiddenDrafts} />
     </>
   );
 }
@@ -261,11 +303,13 @@ export default function PullRequestListPane(): React.ReactElement {
   const detail = useGitHubStore((s) => s.detail);
   const otherEntries = useGitHubStore((s) => s.otherEntries);
   const otherUnavailable = useGitHubStore((s) => s.otherUnavailable);
+  const hideDrafts = useGitHubStore((s) => s.hideDrafts);
   const refreshLists = useGitHubStore((s) => s.refreshLists);
   const select = useGitHubStore((s) => s.select);
   const reloadDetail = useGitHubStore((s) => s.reloadDetail);
   const addOther = useGitHubStore((s) => s.addOther);
   const removeOther = useGitHubStore((s) => s.removeOther);
+  const setHideDrafts = useGitHubStore((s) => s.setHideDrafts);
 
   const [confirmSwitch, setConfirmSwitch] = useState<PrRef | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<PrOtherEntry | null>(null);
@@ -315,11 +359,26 @@ export default function PullRequestListPane(): React.ReactElement {
 
   const toggle = (id: PrListId): void => setCollapsed((c) => ({ ...c, [id]: !c[id] }));
 
+  const splits = useMemo<Record<PrListId, DraftSplit>>(() => {
+    const entryIds = new Set(otherEntries.map((e) => e.id));
+    const otherRows = lists.other.items.filter((item) => entryIds.has(item.id));
+    return {
+      created: withoutDrafts(lists.created.items, hideDrafts.created),
+      reviewing: withoutDrafts(lists.reviewing.items, hideDrafts.reviewing),
+      other: withoutDrafts(otherRows, hideDrafts.other),
+    };
+  }, [lists, otherEntries, hideDrafts]);
+
+  const unloadedOther = useMemo(() => {
+    const fetchedIds = new Set(lists.other.items.map((item) => item.id));
+    return otherEntries.filter((e) => !fetchedIds.has(e.id));
+  }, [lists, otherEntries]);
+
   const counts = useMemo<Record<PrListId, number>>(() => ({
-    created: lists.created.items.length,
-    reviewing: lists.reviewing.items.length,
-    other: otherEntries.length,
-  }), [lists, otherEntries]);
+    created: splits.created.rows.length,
+    reviewing: splits.reviewing.rows.length,
+    other: otherEntries.length - splits.other.hiddenDrafts,
+  }), [splits, otherEntries]);
 
   const activeId = detail?.summary.id ?? null;
 
@@ -362,26 +421,31 @@ export default function PullRequestListPane(): React.ReactElement {
             count={counts[id]}
             open={!collapsed[id]}
             onToggle={() => toggle(id)}
-            action={id === 'other' && (
-              <button
-                className="btn btn--micro collapsible-section__action"
-                onClick={() => setDialogOpen(true)}
-              >
-                + TRACK PR
-              </button>
+            action={(
+              <>
+                <HideDraftsToggle list={id} hidden={hideDrafts[id]} onChange={setHideDrafts} />
+                {id === 'other' && (
+                  <button
+                    className="btn btn--micro collapsible-section__action"
+                    onClick={() => setDialogOpen(true)}
+                  >
+                    + TRACK PR
+                  </button>
+                )}
+              </>
             )}
           >
             {id === 'other' ? (
               <OtherList
-                list={lists.other}
-                entries={otherEntries}
+                split={splits.other}
+                unloaded={unloadedOther}
                 unavailable={otherUnavailable}
                 activeId={activeId}
                 onSelect={handleSelect}
                 onRemove={handleRemove}
               />
             ) : (
-              <SearchedList list={lists[id]} activeId={activeId} onSelect={handleSelect} />
+              <SearchedList list={lists[id]} split={splits[id]} activeId={activeId} onSelect={handleSelect} />
             )}
           </CollapsibleSection>
         ))}
