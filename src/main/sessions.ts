@@ -629,6 +629,13 @@ export class SessionManager {
       }));
   }
 
+  getUnarchivedSessions(): Array<{ id: string; workingDir: string }> {
+    const rows = this.db.prepare(
+      'SELECT id, working_dir FROM sessions WHERE archived = 0'
+    ).all() as Pick<SessionRow, 'id' | 'working_dir'>[];
+    return rows.map((row) => ({ id: row.id, workingDir: row.working_dir }));
+  }
+
   handleStateChange(id: string, state: SessionState): void {
     // State changes come from the state poller, not from PTY sessions.
     // The `archived = 0` guard covers a poll cycle that was already in flight

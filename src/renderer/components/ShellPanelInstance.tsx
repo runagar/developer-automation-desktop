@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { PanelInstance } from '../dashboard/layout';
 import { useSessionStore } from '../stores/sessionStore';
+import { useSessionPrStore } from '../stores/sessionPrStore';
 import { PanelInstanceWrapper } from './PanelInstanceWrapper';
 import ShellPane, { ShellPaneHandle } from './ShellPane';
 import { createOsc52Handler } from '../utils/osc52';
@@ -24,6 +25,8 @@ export default function ShellPanelInstance({
   );
   const shellRef = useRef<ShellPaneHandle | null>(null);
   const attachedRef = useRef<string | null>(null);
+  const sessionIdRef = useRef<string | null>(null);
+  sessionIdRef.current = session?.id ?? null;
 
   // Attach shell tmux when session changes or on mount
   useEffect(() => {
@@ -75,6 +78,7 @@ export default function ShellPanelInstance({
     const unsub = window.dad.onShellData((panelInstanceId, data) => {
       if (panelInstanceId !== instance.id) return;
       shellRef.current?.write(decodeOsc52(data));
+      if (sessionIdRef.current) useSessionPrStore.getState().handleShellOutput(sessionIdRef.current, data);
     });
     return unsub;
   }, [instance.id]);

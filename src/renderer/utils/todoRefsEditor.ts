@@ -15,7 +15,7 @@ class RefChipWidget extends WidgetType {
   toDOM(): HTMLElement {
     const { label, href } = parseRef(this.value);
     const chip = document.createElement('span');
-    chip.className = cn('state-chip state-chip--neutral todo-references__chip', href && 'todo-references__chip--link');
+    chip.className = cn('state-chip state-chip--neutral todo-references__chip', href && 'state-chip--link');
     chip.textContent = label;
     chip.title = this.value;
     if (href) {

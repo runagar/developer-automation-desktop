@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   LIST_CAP, assignLists, buildOtherList, buildSearchQuery, candidateToListItem, emptyLists,
-  mergeOutcomes, orderCandidates, sortByUpdatedDesc, toPrState,
+  mergeOutcomes, orderCandidates, preferBranches, sortByUpdatedDesc, toPrState,
 } from './githubPrLists';
 import { PrCandidate, PrListItem } from './types';
 
@@ -283,5 +283,29 @@ describe('orderCandidates', () => {
 
     // Then
     expect(ordered.map((c) => c.id)).toEqual(['new-ready', 'old-ready']);
+  });
+});
+
+describe('preferBranches', () => {
+  it('lists pull requests from the given branches first, keeping their order', () => {
+    // Given
+    const candidates = [candidate('a'), candidate('b'), candidate('c'), candidate('d')];
+
+    // When
+    const ordered = preferBranches(candidates, ['feature/d', 'feature/b']);
+
+    // Then
+    expect(ordered.map((c) => c.id)).toEqual(['b', 'd', 'a', 'c']);
+  });
+
+  it('leaves the order alone without branches', () => {
+    // Given
+    const candidates = [candidate('a'), candidate('b')];
+
+    // When
+    const ordered = preferBranches(candidates, []);
+
+    // Then
+    expect(ordered.map((c) => c.id)).toEqual(['a', 'b']);
   });
 });

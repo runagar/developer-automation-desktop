@@ -17,6 +17,7 @@ interface Props {
   y: number;
   onSpawnPanel: (type: PanelType) => void;
   onRename: () => void;
+  onLinkPullRequest: () => void;
   onClose: () => void;
 }
 
@@ -34,11 +35,14 @@ const SECTIONS: MenuSection[] = [
     header: 'Session',
     items: [
       { label: 'Rename', action: 'rename' },
+      { label: 'Link pull request…', action: 'link-pr' },
     ],
   },
 ];
 
-export default function SessionContextMenu({ x, y, onSpawnPanel, onRename, onClose }: Props): React.ReactElement {
+export default function SessionContextMenu({
+  x, y, onSpawnPanel, onRename, onLinkPullRequest, onClose,
+}: Props): React.ReactElement {
   const ref = useRef<HTMLDivElement>(null);
 
   // Close on outside click
@@ -70,6 +74,8 @@ export default function SessionContextMenu({ x, y, onSpawnPanel, onRename, onClo
   const handleAction = (action: string) => {
     if (action === 'rename') {
       onRename();
+    } else if (action === 'link-pr') {
+      onLinkPullRequest();
     } else {
       onSpawnPanel(action as PanelType);
     }

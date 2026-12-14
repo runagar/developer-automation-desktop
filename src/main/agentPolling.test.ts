@@ -75,7 +75,7 @@ describe('agent-specific polling', () => {
     // When
     await vi.advanceTimersByTimeAsync(3000);
     // Then
-    expect(onStateChange).toHaveBeenCalledExactlyOnceWith('copilot', 'idle');
+    expect(onStateChange).toHaveBeenCalledExactlyOnceWith('copilot', 'idle', 'running');
     expect(onDied).not.toHaveBeenCalled();
     expect(onReap).toHaveBeenCalledWith(tmux);
   });
@@ -110,5 +110,47 @@ describe('agent-specific polling', () => {
     // Then
     expect(onDied).toHaveBeenCalledExactlyOnceWith('open');
     expect(getOpenCodeState).not.toHaveBeenCalled();
+  });
+
+  it('runs the tick hook on a tick with no pollable sessions', async () => {
+    // Given
+    const onTick = vi.fn().mockResolvedValue(undefined);
+    poller = new StatePoller({
+      pollMs: 3000, getSessionIds: () => [], onStateChange: vi.fn(), onDied: vi.fn(),
+      onReap: vi.fn().mockResolvedValue(undefined), onTick,
+    });
+    poller.start();
+    // When
+    await vi.advanceTimersByTimeAsync(3000);
+    // Then
+    expect(onTick).toHaveBeenCalledOnce();
+  });
+
+  it('runs the tick hook even when reaping fails', async () => {
+    // Given
+    const onTick = vi.fn().mockResolvedValue(undefined);
+    poller = new StatePoller({
+      pollMs: 3000, getSessionIds: () => [openCode], onStateChange: vi.fn(), onDied: vi.fn(),
+      onReap: vi.fn().mockRejectedValue(new Error('reap failed')), onTick,
+    });
+    poller.start();
+    // When
+    await vi.advanceTimersByTimeAsync(3000);
+    // Then
+    expect(onTick).toHaveBeenCalledOnce();
+  });
+
+  it('keeps polling when the tick hook fails', async () => {
+    // Given
+    const onReap = vi.fn().mockResolvedValue(undefined);
+    poller = new StatePoller({
+      pollMs: 3000, getSessionIds: () => [openCode], onStateChange: vi.fn(), onDied: vi.fn(),
+      onReap, onTick: vi.fn().mockRejectedValue(new Error('tick failed')),
+    });
+    poller.start();
+    // When
+    await vi.advanceTimersByTimeAsync(6000);
+    // Then
+    expect(onReap).toHaveBeenCalledTimes(2);
   });
 });

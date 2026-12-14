@@ -86,6 +86,15 @@ export function sameRef(a: PrRef | null, b: PrRef | null): boolean {
   return a.owner === b.owner && a.repo === b.repo && a.number === b.number;
 }
 
+export type SelectIntent = 'none' | 'reload' | 'confirm' | 'select';
+
+export function selectIntent(selection: PrRef | null, detail: PrDetail | null, target: PrRef): SelectIntent {
+  const same = sameRef(selection, target);
+  if (same && detail) return 'none';
+  if (detail?.summary.pendingReview && !same) return 'confirm';
+  return same ? 'reload' : 'select';
+}
+
 export function formatRef(ref: PrRef): string {
   return `${ref.owner}/${ref.repo}#${ref.number}`;
 }

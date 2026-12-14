@@ -1,6 +1,8 @@
 import { IpcMain, BrowserWindow, screen } from 'electron';
 import { SessionManager } from '../sessions';
 import { StatePoller } from '../statePoller';
+import { SessionPrTracker } from '../sessionPrTracker';
+import { isTurnEnd } from '../sessionPrPolicy';
 import { setTerminalColors, TerminalColors } from '../termColors';
 
 let statePoller: StatePoller | null = null;
@@ -32,6 +34,7 @@ export function stopRegisteredStatePoller(): void {
 export function registerWindowHandlers(
   ipcMain: IpcMain,
   sessionManager: SessionManager,
+  sessionPrTracker: SessionPrTracker,
   getWindow: () => BrowserWindow | null,
 ): void {
   // Window controls for custom frameless titlebar
@@ -104,14 +107,19 @@ export function registerWindowHandlers(
 
     sessionManager.setWindow(win);
     void (async () => {
+      await sessionPrTracker.recordBranches();
       await sessionManager.restoreSessions();
       if (!statePoller) {
         statePoller = new StatePoller({
           pollMs: 3000,
           getSessionIds: () => sessionManager.getPollableSessions(),
-          onStateChange: (id, state) => sessionManager.handleStateChange(id, state),
+          onStateChange: (id, state, previous) => {
+            sessionManager.handleStateChange(id, state);
+            if (isTurnEnd(previous, state)) void sessionPrTracker.requestLookup([id]);
+          },
           onDied: (id) => sessionManager.handleDied(id),
           onReap: (tmux) => sessionManager.reapArchivedSessions(tmux),
+          onTick: () => sessionPrTracker.recordBranches(),
         });
         statePoller.start();
       }

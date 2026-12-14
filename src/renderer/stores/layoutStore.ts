@@ -35,6 +35,7 @@ interface LayoutStore {
 
   // Singleton panel visibility toggle
   togglePanelVisible: (type: PanelType, tabId?: ToolTabId) => void;
+  showPanel: (type: PanelType, tabId: ToolTabId) => void;
 
   // Layout lock
   setLocked: (locked: boolean) => void;
@@ -274,6 +275,21 @@ export const useLayoutStore = create<LayoutStore>((set, get) => ({
           : inst
       );
       return updateTab(s, { instances }, target);
+    });
+  },
+
+  showPanel: (type, tabId) => {
+    set((s) => {
+      const current = s.tabs[tabId].instances;
+      const inst = current.find((i) => i.type === type);
+      if (!inst) return s;
+      const top = maxZ(current);
+      if (inst.placement.visible && inst.placement.z === top) return s;
+      const z = inst.placement.z === top ? top : top + 1;
+      const instances = current.map((i) =>
+        i.id === inst.id ? { ...i, placement: { ...i.placement, visible: true, z } } : i
+      );
+      return updateTab(s, { instances }, tabId);
     });
   },
 

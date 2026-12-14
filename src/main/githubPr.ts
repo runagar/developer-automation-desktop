@@ -26,7 +26,7 @@ import {
   TIMELINE_ITEM_TYPES, commitFromNode, mergePages, normalizeTimeline, toMinimizedState,
 } from './githubTimeline';
 import { buildReviewers, toCheck, toCheckState, toMergeState, toMergeableState } from './githubPrs';
-import { TRACK_PR_OWNER, toPrState } from './githubPrLists';
+import { REPO_NAME, TRACK_PR_OWNER, toPrState } from './githubPrLists';
 import {
   PrAddedComment, PrAutoMerge, PrBranchUpdateMethod, PrCandidate, PrCandidateResult, PrCommentAnchor,
   PrCommentKind, PrCommit, PrCommitCommentAnchor,
@@ -385,7 +385,6 @@ export async function getDiff(ref: PrRef, diffRef: PrDiffRef, changedFiles: numb
 // ---------------------------------------------------------------------------
 
 const CLOSED_CANDIDATE_LIMIT = 50;
-const REPO_NAME = /^[A-Za-z0-9._-]+$/;
 
 interface CandidateNode {
   id?: string;

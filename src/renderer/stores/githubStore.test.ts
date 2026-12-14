@@ -2,6 +2,7 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import {
   STALE_MS, canEditComment, diffRefKey, diffRefOptions, formatRef, isFileViewed, nextSelectedPath,
   commentCountsByFile, parseHideDrafts, parseOtherEntries, parseRef, pickWorkspace, reconcileOther, sameRef,
+  selectIntent,
   threadsForCommit, threadsForFile, useGitHubStore,
 } from './githubStore';
 import {
@@ -1579,5 +1580,43 @@ describe('threadsForCommit', () => {
 
     // Then
     expect(shown.map((t) => t.id)).toEqual(['file']);
+  });
+});
+
+describe('selectIntent', () => {
+  const open = { owner: 'Nykredit', repo: 'rs-consent', number: 1 };
+  const other = { owner: 'Nykredit', repo: 'rs-consent', number: 2 };
+  const pending = detail({ summary: { pendingReview: { id: 'R1' } } as unknown as PrDetail['summary'] });
+
+  it('does nothing for the pull request already open and loaded', () => {
+    // When
+    const intent = selectIntent(open, detail(), open);
+
+    // Then
+    expect(intent).toBe('none');
+  });
+
+  it('reloads the open pull request when it failed to load', () => {
+    // When
+    const intent = selectIntent(open, null, open);
+
+    // Then
+    expect(intent).toBe('reload');
+  });
+
+  it('asks before leaving a review in progress', () => {
+    // When
+    const intent = selectIntent(open, pending, other);
+
+    // Then
+    expect(intent).toBe('confirm');
+  });
+
+  it('selects another pull request when no review is in progress', () => {
+    // When
+    const intent = selectIntent(open, detail(), other);
+
+    // Then
+    expect(intent).toBe('select');
   });
 });

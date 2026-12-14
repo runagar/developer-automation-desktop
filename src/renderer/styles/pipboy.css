@@ -611,6 +611,18 @@
   border-color: var(--c-dim);
 }
 
+/* A clickable outlined chip: a link or a reference that opens something. */
+.state-chip--link {
+  color: var(--c-bright);
+  text-decoration: none;
+  cursor: pointer;
+}
+
+.state-chip--link:hover {
+  border-color: var(--c-bright);
+  text-decoration: underline;
+}
+
 /* --------------------------------------------------------------------------
    Inline code
 

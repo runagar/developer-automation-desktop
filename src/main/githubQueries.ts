@@ -108,6 +108,20 @@ query RepoPullRequests(
 }
 `;
 
+/** One pull request as a session tag shows it (GIT7); `mergedAt` decides whether a merged PR is suggested. */
+export const SESSION_PR_FIELDS = `
+  id
+  number
+  title
+  url
+  state
+  isDraft
+  createdAt
+  mergedAt
+  headRefName
+  repository { owner { login } name }
+`;
+
 // ---------------------------------------------------------------------------
 // Single pull request
 // ---------------------------------------------------------------------------

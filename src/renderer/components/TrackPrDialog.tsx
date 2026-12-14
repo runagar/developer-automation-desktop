@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PrCandidate, PrCandidateResult, WorkspaceEntry } from '../../main/types';
-import { TRACK_PR_OWNER, orderCandidates } from '../../main/githubPrLists';
+import { TRACK_PR_OWNER, orderCandidates, preferBranches } from '../../main/githubPrLists';
 import { useGitHubStore, pickWorkspace } from '../stores/githubStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useEscape } from '../hooks/useEscape';
@@ -23,18 +23,25 @@ const IDLE: Load = { repo: null, loading: false, result: null, error: null };
 
 const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), [tabindex="0"]';
 
+export interface TrackPrLinkMode {
+  workspaceKey: string | null;
+  linkedIds: ReadonlySet<string>;
+  branches: readonly string[];
+}
+
 interface Props {
   onClose: () => void;
   onPick: (candidate: PrCandidate) => void;
+  link?: TrackPrLinkMode;
 }
 
 interface RowProps {
   candidate: PrCandidate;
-  added: boolean;
+  marker: string | null;
   onPick: (candidate: PrCandidate) => void;
 }
 
-function CandidateRow({ candidate, added, onPick }: RowProps): React.ReactElement {
+function CandidateRow({ candidate, marker, onPick }: RowProps): React.ReactElement {
   return (
     <button className="track-pr-dialog__row" title={candidate.title} onClick={() => onPick(candidate)}>
       <BranchPair
@@ -49,7 +56,7 @@ function CandidateRow({ candidate, added, onPick }: RowProps): React.ReactElemen
       {candidate.state !== 'OPEN' && (
         <span className="state-chip state-chip--neutral">{candidate.state}</span>
       )}
-      {added && <span className="state-chip state-chip--neutral">ADDED</span>}
+      {marker && <span className="state-chip state-chip--neutral">{marker}</span>}
       <span className="track-pr-dialog__meta">
         {candidate.author ?? 'ghost'} {absoluteTime(candidate.createdAt)}
       </span>
@@ -57,16 +64,18 @@ function CandidateRow({ candidate, added, onPick }: RowProps): React.ReactElemen
   );
 }
 
-export default function TrackPrDialog({ onClose, onPick }: Props): React.ReactElement {
+export default function TrackPrDialog({ onClose, onPick, link }: Props): React.ReactElement {
   const groups = useWorkspaceStore((s) => s.groups);
   const rememberedKey = useGitHubStore((s) => s.trackPrWorkspace);
   const setRemembered = useGitHubStore((s) => s.setTrackPrWorkspace);
   const otherEntries = useGitHubStore((s) => s.otherEntries);
+  const [linkKey, setLinkKey] = useState<string | null>(() => link?.workspaceKey ?? rememberedKey);
 
-  const workspace = pickWorkspace(groups, rememberedKey);
+  const workspace = pickWorkspace(groups, link ? linkKey : rememberedKey);
   const repo = workspace?.repo ?? null;
+  const title = link ? 'LINK PULL REQUEST' : 'TRACK PULL REQUEST';
 
-  const [showDrafts, setShowDrafts] = useState(false);
+  const [showDrafts, setShowDrafts] = useState(link !== undefined);
   const [showClosed, setShowClosed] = useState(false);
   const [loads, setLoads] = useState<Record<Which, Load>>({ open: IDLE, closed: IDLE });
   const generations = useRef<Record<Which, number>>({ open: 0, closed: 0 });
@@ -141,7 +150,8 @@ export default function TrackPrDialog({ onClose, onPick }: Props): React.ReactEl
   };
 
   const selectWorkspace = (next: WorkspaceEntry): void => {
-    setRemembered(next.key);
+    if (link) setLinkKey(next.key);
+    else setRemembered(next.key);
   };
 
   const open = loads.open.repo === repo ? loads.open : IDLE;
@@ -150,11 +160,18 @@ export default function TrackPrDialog({ onClose, onPick }: Props): React.ReactEl
   const closedFound = closed.result?.kind === 'found' ? closed.result : null;
   const notFound = open.result?.kind === 'not-found';
 
-  const candidates = useMemo(
-    () => orderCandidates(openFound?.candidates ?? [], closedFound?.candidates ?? null, { showDrafts, showClosed }),
-    [openFound, closedFound, showDrafts, showClosed]
+  const branches = link?.branches;
+  const candidates = useMemo(() => {
+    const ordered = orderCandidates(
+      openFound?.candidates ?? [], closedFound?.candidates ?? null, { showDrafts, showClosed }
+    );
+    return branches ? preferBranches(ordered, branches) : ordered;
+  }, [openFound, closedFound, showDrafts, showClosed, branches]);
+  const marked = useMemo(
+    () => link?.linkedIds ?? new Set(otherEntries.map((e) => e.id)),
+    [link, otherEntries]
   );
-  const added = useMemo(() => new Set(otherEntries.map((e) => e.id)), [otherEntries]);
+  const marker = link ? 'LINKED' : 'ADDED';
 
   return (
     <div
@@ -167,10 +184,10 @@ export default function TrackPrDialog({ onClose, onPick }: Props): React.ReactEl
         className="track-pr-dialog"
         role="dialog"
         aria-modal="true"
-        aria-label="Track pull request"
+        aria-label={link ? 'Link pull request' : 'Track pull request'}
         data-focus-trap=""
       >
-        <div className="track-pr-dialog__title-bar">TRACK PULL REQUEST</div>
+        <div className="track-pr-dialog__title-bar">{title}</div>
 
         <div className="track-pr-dialog__controls">
           <span className="track-pr-dialog__label">REPOSITORY</span>
@@ -209,7 +226,7 @@ export default function TrackPrDialog({ onClose, onPick }: Props): React.ReactEl
                 <CandidateRow
                   key={candidate.id}
                   candidate={candidate}
-                  added={added.has(candidate.id)}
+                  marker={marked.has(candidate.id) ? marker : null}
                   onPick={onPick}
                 />
               ))}

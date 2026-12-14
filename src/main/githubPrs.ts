@@ -28,7 +28,7 @@ import {
 const BADGE_CHUNK = 50;
 
 /** A hand-picked pull request that was deleted or became inaccessible is an answer, not a failure. */
-const VANISHED_NODE_ERRORS: ReadonlySet<string> = new Set(['NOT_FOUND', 'FORBIDDEN']);
+export const VANISHED_NODE_ERRORS: ReadonlySet<string> = new Set(['NOT_FOUND', 'FORBIDDEN']);
 
 interface SearchResponse {
   total_count?: number;

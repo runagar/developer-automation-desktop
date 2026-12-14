@@ -1,0 +1,50 @@
+/* =========================================================
+   SESSION PR TAGS — pull requests tagged on a session row
+   ========================================================= */
+
+/* Sits right of the name/meta block. It gives way before the session name
+   does: chips wrap onto more lines until the widest one no longer fits. */
+.session-pr-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  flex: 0 100 auto;
+}
+
+.session-pr-tags__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.session-pr-tags__tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 6px;
+  font-family: var(--font);
+  font-size: 0.72rem;
+}
+
+.session-pr-tags__tag--finished {
+  color: var(--c-mid);
+}
+
+.session-pr-tags__tag--suggested {
+  color: var(--c-mid);
+  border-style: dashed;
+}
+
+/* Always takes its space: toggling `display` would rewrap the line under the pointer. */
+.session-pr-tags__actions {
+  display: inline-flex;
+  gap: 2px;
+  visibility: hidden;
+}
+
+.session-pr-tags__item:hover .session-pr-tags__actions {
+  visibility: visible;
+}

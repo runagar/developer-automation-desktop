@@ -7,6 +7,8 @@ import { ShellTmuxManager } from './shellTmux';
 import { WorkspaceManager } from './workspaces';
 import { NotesManager } from './notes';
 import { TodoManager } from './todos';
+import { SessionPrManager } from './sessionPrs';
+import { SessionPrTracker } from './sessionPrTracker';
 import { registerIpcHandlers, getRegisteredStatePoller, stopRegisteredStatePoller } from './ipc';
 import { getMaximizeState, setMaximizeState } from './ipc/window';
 import { loadSettings, isFirstLaunch, getDefaultWorkingRoot } from './settings';
@@ -234,8 +236,17 @@ async function initialize(): Promise<void> {
   notesManager.initialize();
   todoManager = new TodoManager(notesDb);
   todoManager.initialize();
+  const sessionPrManager = new SessionPrManager(notesDb);
+  sessionPrManager.initialize();
+  const sessionPrTracker = new SessionPrTracker({
+    store: sessionPrManager,
+    getSessions: () => sessionManager.getSessions(),
+    getUnarchivedSessions: () => sessionManager.getUnarchivedSessions(),
+    getWorkspaces: () => workspaceManager.getEntries(),
+    getWindow: () => mainWindow,
+  });
 
-  registerIpcHandlers(ipcMain, sessionManager, shellTmuxManager, workspaceManager, notesManager, todoManager, () => mainWindow, dataDir, {
+  registerIpcHandlers(ipcMain, sessionManager, shellTmuxManager, workspaceManager, notesManager, todoManager, sessionPrTracker, () => mainWindow, dataDir, {
     peek: () => pendingDiscovery ?? Promise.resolve([]),
     clear: () => { pendingDiscovery = null; },
   });

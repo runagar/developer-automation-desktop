@@ -5,12 +5,14 @@ import {
 } from '../../main/types';
 import { useGitHubStore, sameRef } from '../stores/githubStore';
 import ConfirmDialog from './ConfirmDialog';
+import PrSwitchConfirm from './PrSwitchConfirm';
 import CollapsibleSection from './CollapsibleSection';
 import BranchPair from './BranchPair';
 import TrackPrDialog from './TrackPrDialog';
 import PrContextMenu, { MenuPosition } from './PrContextMenu';
 import { relativeTime } from '../utils/relativeTime';
 import { cn } from '../utils/cn';
+import { useOpenPullRequest } from '../hooks/useOpenPullRequest';
 import './PullRequestListPane.css';
 
 const SECTIONS: { id: PrListId; label: string }[] = [
@@ -299,42 +301,23 @@ export default function PullRequestListPane(): React.ReactElement {
   const lists = useGitHubStore((s) => s.lists);
   const loading = useGitHubStore((s) => s.listsLoading);
   const error = useGitHubStore((s) => s.listsError);
-  const selection = useGitHubStore((s) => s.selection);
   const detail = useGitHubStore((s) => s.detail);
   const otherEntries = useGitHubStore((s) => s.otherEntries);
   const otherUnavailable = useGitHubStore((s) => s.otherUnavailable);
   const hideDrafts = useGitHubStore((s) => s.hideDrafts);
   const refreshLists = useGitHubStore((s) => s.refreshLists);
-  const select = useGitHubStore((s) => s.select);
-  const reloadDetail = useGitHubStore((s) => s.reloadDetail);
   const addOther = useGitHubStore((s) => s.addOther);
   const removeOther = useGitHubStore((s) => s.removeOther);
   const setHideDrafts = useGitHubStore((s) => s.setHideDrafts);
 
-  const [confirmSwitch, setConfirmSwitch] = useState<PrRef | null>(null);
   const [confirmRemove, setConfirmRemove] = useState<PrOtherEntry | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<Record<PrListId, boolean>>({
     created: false, reviewing: false, other: false,
   });
 
-  const handleSelect = useCallback((item: PrRef) => {
-    const target = { owner: item.owner, repo: item.repo, number: item.number };
-    // Already open *and* loaded — nothing to do. If it is selected but failed
-    // to load, fall through so the click retries rather than doing nothing.
-    if (sameRef(selection, target) && detail) return;
-    // Replacing the open PR discards nothing on the server, but an in-progress
-    // review is easy to forget about; confirm before moving away from it.
-    if (detail?.summary.pendingReview && !sameRef(selection, target)) {
-      setConfirmSwitch(target);
-      return;
-    }
-    if (sameRef(selection, target)) {
-      void reloadDetail();
-      return;
-    }
-    select(target);
-  }, [detail, reloadDetail, select, selection]);
+  const { open: handleSelect, pending: pendingSwitch, confirm: confirmSwitch, cancel: cancelSwitch } =
+    useOpenPullRequest();
 
   const handleRemove = useCallback((id: string) => {
     const state = useGitHubStore.getState();
@@ -453,20 +436,8 @@ export default function PullRequestListPane(): React.ReactElement {
 
       {dialogOpen && <TrackPrDialog onClose={closeDialog} onPick={handlePick} />}
 
-      {confirmSwitch && (
-        <ConfirmDialog
-          message="Leave the review in progress?"
-          detail={
-            'You have unsubmitted review comments. They stay on GitHub as a pending review, '
-            + `but opening #${confirmSwitch.number} will close this view of them.`
-          }
-          confirmLabel="OPEN ANYWAY"
-          onCancel={() => setConfirmSwitch(null)}
-          onConfirm={() => {
-            select(confirmSwitch);
-            setConfirmSwitch(null);
-          }}
-        />
+      {pendingSwitch && (
+        <PrSwitchConfirm number={pendingSwitch.number} onConfirm={confirmSwitch} onCancel={cancelSwitch} />
       )}
 
       {confirmRemove && (

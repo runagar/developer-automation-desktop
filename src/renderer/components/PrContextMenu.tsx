@@ -7,12 +7,18 @@ export interface MenuPosition {
   y: number;
 }
 
+export interface PrMenuItem {
+  label: string;
+  onClick: () => void;
+}
+
 interface Props extends MenuPosition {
   url: string;
+  extraItems?: PrMenuItem[];
   onClose: () => void;
 }
 
-export default function PrContextMenu({ x, y, url, onClose }: Props): React.ReactElement {
+export default function PrContextMenu({ x, y, url, extraItems = [], onClose }: Props): React.ReactElement {
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
 
@@ -42,6 +48,17 @@ export default function PrContextMenu({ x, y, url, onClose }: Props): React.Reac
     >
       <DropdownSection label="Pull request">
         <DropdownItem onClick={copyLink}>Copy link to GitHub</DropdownItem>
+        {extraItems.map((item) => (
+          <DropdownItem
+            key={item.label}
+            onClick={() => {
+              item.onClick();
+              onClose();
+            }}
+          >
+            {item.label}
+          </DropdownItem>
+        ))}
       </DropdownSection>
     </Dropdown>
   );

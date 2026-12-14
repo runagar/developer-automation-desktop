@@ -224,6 +224,15 @@ export interface IpcApi {
   ) => Promise<PrReviewer[]>;
   githubGetOwners: (ref: PrRef) => Promise<PrOwners>;
 
+  // Session pull requests (GIT7)
+  sessionPrsList: () => Promise<SessionPr[]>;
+  sessionPrsLookup: (sessionIds?: string[]) => Promise<void>;
+  sessionPrsLink: (sessionId: string, candidate: PrCandidate) => Promise<void>;
+  sessionPrsConfirm: (sessionId: string, prId: string) => Promise<void>;
+  sessionPrsDismiss: (sessionId: string, prId: string) => Promise<void>;
+  sessionPrsBranches: (sessionId: string) => Promise<string[]>;
+  onSessionPrsChanged: (cb: (prs: SessionPr[]) => void) => () => void;
+
   // Auto-updater
   onUpdaterStatus: (cb: (status: { state: 'downloading' | 'ready' | 'installing' | 'manual'; version: string; command?: string }) => void) => () => void;
   updaterInstall: () => void;
@@ -576,6 +585,26 @@ export interface PrCandidate {
 export type PrCandidateResult =
   | { kind: 'found'; nameWithOwner: string; candidates: PrCandidate[]; truncated: boolean }
   | { kind: 'not-found'; nameWithOwner: string };
+
+/** `dismissed` exists in the database only and never reaches the renderer. */
+export type SessionPrStatus = 'suggested' | 'linked';
+
+export interface SessionPr {
+  sessionId: string;
+  /** GraphQL node id. */
+  prId: string;
+  owner: string;
+  repo: string;
+  number: number;
+  url: string;
+  title: string;
+  state: PrState;
+  isDraft: boolean;
+  prCreatedAt: string;
+  status: SessionPrStatus;
+  /** The recorded branch that produced a suggestion; `null` for a manual link. */
+  branch: string | null;
+}
 
 export interface PrRef {
   owner: string;

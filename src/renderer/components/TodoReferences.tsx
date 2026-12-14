@@ -96,7 +96,7 @@ export default function TodoReferences({ refs, canStartEdit, onCommit }: Props):
         const { label, href } = parseRef(raw);
         const className = cn(
           'state-chip state-chip--neutral todo-references__chip',
-          href && 'todo-references__chip--link',
+          href && 'state-chip--link',
         );
         return href ? (
           <a

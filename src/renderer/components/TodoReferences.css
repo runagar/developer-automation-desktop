@@ -24,17 +24,6 @@
   letter-spacing: 0.02em;
 }
 
-.todo-references__chip--link {
-  color: var(--c-bright);
-  text-decoration: none;
-  cursor: pointer;
-}
-
-.todo-references__chip--link:hover {
-  border-color: var(--c-bright);
-  text-decoration: underline;
-}
-
 /* Editing: chips sit inline in a CodeMirror line, typed text between them. */
 .todo-references--editing {
   display: block;

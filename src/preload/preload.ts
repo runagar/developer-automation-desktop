@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webFrame } from 'electron';
-import { IpcApi, Session, SessionState, SessionStartupPhase, WorkspaceEntry, JiraIssue, AuthStatusInfo, CreateSessionOptions } from '../main/types';
+import { IpcApi, Session, SessionState, SessionStartupPhase, WorkspaceEntry, JiraIssue, AuthStatusInfo, CreateSessionOptions, SessionPr } from '../main/types';
 import { getXtermThemeById } from '../renderer/xterm-theme';
 
 const api: IpcApi = {
@@ -240,6 +240,19 @@ const api: IpcApi = {
   githubSetReviewers: (pullRequestId, userLogins, teamLogins) =>
     ipcRenderer.invoke('github:setReviewers', pullRequestId, userLogins, teamLogins),
   githubGetOwners: (ref) => ipcRenderer.invoke('github:getOwners', ref),
+
+  // Session pull requests (GIT7)
+  sessionPrsList: () => ipcRenderer.invoke('sessionPrs:list'),
+  sessionPrsLookup: (sessionIds) => ipcRenderer.invoke('sessionPrs:lookup', sessionIds),
+  sessionPrsLink: (sessionId, candidate) => ipcRenderer.invoke('sessionPrs:link', sessionId, candidate),
+  sessionPrsConfirm: (sessionId, prId) => ipcRenderer.invoke('sessionPrs:confirm', sessionId, prId),
+  sessionPrsDismiss: (sessionId, prId) => ipcRenderer.invoke('sessionPrs:dismiss', sessionId, prId),
+  sessionPrsBranches: (sessionId) => ipcRenderer.invoke('sessionPrs:branches', sessionId),
+  onSessionPrsChanged: (cb) => {
+    const handler = (_event: Electron.IpcRendererEvent, prs: SessionPr[]) => cb(prs);
+    ipcRenderer.on('sessionPrs:changed', handler);
+    return () => { ipcRenderer.removeListener('sessionPrs:changed', handler); };
+  },
 
   // Auto-updater
   onUpdaterStatus: (cb) => {

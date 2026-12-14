@@ -22,22 +22,25 @@ export class StatePoller {
   private polling = false;
   private readonly pollMs: number;
   private getSessionIds: () => PollableSession[];
-  private onStateChange: (id: string, state: SessionState) => void;
+  private onStateChange: (id: string, state: SessionState, previous: SessionState) => void;
   private onDied: (id: string) => void | Promise<void>;
   private onReap: (tmux: TmuxSnapshot) => Promise<void>;
+  private onTick?: () => Promise<void>;
 
   constructor(opts: {
     pollMs: number;
     getSessionIds: () => PollableSession[];
-    onStateChange: (id: string, state: SessionState) => void;
+    onStateChange: (id: string, state: SessionState, previous: SessionState) => void;
     onDied: (id: string) => void | Promise<void>;
     onReap: (tmux: TmuxSnapshot) => Promise<void>;
+    onTick?: () => Promise<void>;
   }) {
     this.pollMs = opts.pollMs;
     this.getSessionIds = opts.getSessionIds;
     this.onStateChange = opts.onStateChange;
     this.onDied = opts.onDied;
     this.onReap = opts.onReap;
+    this.onTick = opts.onTick;
   }
 
   start(): void {
@@ -57,6 +60,7 @@ export class StatePoller {
   private async poll(): Promise<void> {
     if (this.polling) return;
     this.polling = true;
+    const tick = this.runTickHook();
     try {
       const sessions = this.getSessionIds();
       const tmux = await snapshotTmux();
@@ -68,7 +72,7 @@ export class StatePoller {
             return;
           }
           const state = await readSessionState(session, tmux);
-          if (state && state !== session.state) this.onStateChange(session.id, state);
+          if (state && state !== session.state) this.onStateChange(session.id, state, session.state);
         } catch (error) {
           console.error(`[StatePoller] Could not poll session ${session.id}`, error);
         }
@@ -80,7 +84,16 @@ export class StatePoller {
     } catch (error) {
       console.error('[StatePoller] Poll failed', error);
     } finally {
+      await tick;
       this.polling = false;
+    }
+  }
+
+  private async runTickHook(): Promise<void> {
+    try {
+      await this.onTick?.();
+    } catch (error) {
+      console.error('[StatePoller] Tick hook failed', error);
     }
   }
 }

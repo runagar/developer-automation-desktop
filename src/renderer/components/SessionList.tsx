@@ -1,10 +1,18 @@
 import React, { useState, useRef, useEffect, forwardRef, useImperativeHandle, useCallback } from 'react';
-import { Session, WorkspaceGroup, SessionAgent, CreateSessionOptions } from '../../main/types';
+import { Session, WorkspaceGroup, SessionAgent, CreateSessionOptions, PrCandidate, SessionPr } from '../../main/types';
 import { PanelType } from '../dashboard/layout';
 import { useSessionStore } from '../stores/sessionStore';
+import { useSessionPrStore } from '../stores/sessionPrStore';
+import { useLayoutStore } from '../stores/layoutStore';
 import StateIndicator from './StateIndicator';
 import ConfirmDialog from './ConfirmDialog';
 import SessionContextMenu from './SessionContextMenu';
+import SessionPrTags from './SessionPrTags';
+import PrContextMenu from './PrContextMenu';
+import PrSwitchConfirm from './PrSwitchConfirm';
+import TrackPrDialog, { TrackPrLinkMode } from './TrackPrDialog';
+import { useOpenPullRequest } from '../hooks/useOpenPullRequest';
+import { suppressClicksFor } from '../utils/clickGuard';
 import { Dropdown, DropdownItem, DropdownSection, useDismiss } from './dropdown';
 import WorkspaceMenuItems from './WorkspaceMenuItems';
 import { usePanelFocus } from '../dashboard/usePanelFocus';
@@ -12,6 +20,8 @@ import { useDragReorder } from '../hooks/useDragReorder';
 import { DROP_END, moveBefore } from '../utils/reorder';
 import { cn } from '../utils/cn';
 import './SessionList.css';
+
+const DOUBLE_CLICK_GUARD_MS = 500;
 
 const AGENT_OPTIONS: { value: SessionAgent; label: string }[] = [
   { value: 'opencode', label: 'OpenCode' },
@@ -63,6 +73,8 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
   const [contextMenu, setContextMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
+  const [prMenu, setPrMenu] = useState<{ pr: SessionPr; x: number; y: number } | null>(null);
+  const [linking, setLinking] = useState<{ sessionId: string; link: TrackPrLinkMode } | null>(null);
 
   const runSessionAction = useCallback(async (action: () => Promise<void>) => {
     setActionError(null);
@@ -76,6 +88,44 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
   const handleCreate = useCallback((workingDir: string, project?: string) =>
     runSessionAction(() => onCreate({ workingDir, project, agent })),
   [agent, onCreate, runSessionAction]);
+
+  const revealPrViewer = useCallback(() => {
+    const layout = useLayoutStore.getState();
+    layout.showPanel('pr-viewer', 'tab-pull-request');
+    layout.setActiveTab('tab-pull-request');
+    suppressClicksFor(DOUBLE_CLICK_GUARD_MS);
+  }, []);
+
+  const {
+    open: openPr, pending: pendingPrSwitch, confirm: confirmPrSwitch, cancel: cancelPrSwitch,
+  } = useOpenPullRequest(revealPrViewer);
+
+  const openPrMenu = useCallback((pr: SessionPr, x: number, y: number) => setPrMenu({ pr, x, y }), []);
+
+  const startLinking = useCallback((sessionId: string) => {
+    const session = sessions.find((s) => s.id === sessionId);
+    if (!session) return;
+    rootRef.current?.focus();
+    void runSessionAction(async () => {
+      const branches = await window.dad.sessionPrsBranches(sessionId);
+      const hasWorkspace = workspaceGroups.some((g) => g.workspaces.some((w) => w.key === session.project));
+      const linkedIds = new Set(
+        (useSessionPrStore.getState().bySession[sessionId] ?? [])
+          .filter((pr) => pr.status === 'linked')
+          .map((pr) => pr.prId)
+      );
+      setLinking({ sessionId, link: { workspaceKey: hasWorkspace ? session.project : null, linkedIds, branches } });
+    });
+  }, [sessions, workspaceGroups, runSessionAction]);
+
+  const handleLinkPick = useCallback((candidate: PrCandidate) => {
+    if (!linking) return;
+    setLinking(null);
+    if (linking.link.linkedIds.has(candidate.id)) return;
+    void runSessionAction(() => useSessionPrStore.getState().link(linking.sessionId, candidate));
+  }, [linking, runSessionAction]);
+
+  const closeLinking = useCallback(() => setLinking(null), []);
 
   usePanelFocus(rootRef);
 
@@ -328,61 +378,64 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
               setContextMenu({ sessionId: session.id, x: e.clientX, y: e.clientY });
             }}
           >
-            <div className="session-item__top">
-              <StateIndicator state={session.dead ? 'dead' : session.state} />
-              {renamingId === session.id ? (
-                <input
-                  className="session-item__rename-input"
-                  value={renameValue}
-                  autoFocus
-                  spellCheck={false}
-                  onFocus={(e) => e.target.select()}
-                  onChange={(e) => setRenameValue(e.target.value)}
-                  onBlur={() => {
-                    const trimmed = renameValue.trim();
-                    if (trimmed && trimmed !== session.name) onRename(session.id, trimmed);
-                    setRenamingId(null);
-                    // Re-focus the session list item
-                    requestAnimationFrame(() => activeItemRef.current?.focus());
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+            <div className="session-item__body">
+              <div className="session-item__top">
+                <StateIndicator state={session.dead ? 'dead' : session.state} />
+                {renamingId === session.id ? (
+                  <input
+                    className="session-item__rename-input"
+                    value={renameValue}
+                    autoFocus
+                    spellCheck={false}
+                    onFocus={(e) => e.target.select()}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onBlur={() => {
                       const trimmed = renameValue.trim();
                       if (trimmed && trimmed !== session.name) onRename(session.id, trimmed);
                       setRenamingId(null);
+                      // Re-focus the session list item
                       requestAnimationFrame(() => activeItemRef.current?.focus());
-                    }
-                    if (e.key === 'Escape') {
-                      setRenamingId(null);
-                      requestAnimationFrame(() => activeItemRef.current?.focus());
-                    }
-                    e.stopPropagation();
-                  }}
-                  onClick={(e) => e.stopPropagation()}
-                />
-              ) : (
-                <span className="session-item__name">{session.name}</span>
-              )}
-              <div className="session-item__actions">
-                {session.dead && (
-                  <button
-                    className="btn btn--micro"
-                    tabIndex={-1}
-                    title="Revive session"
-                    onClick={(e) => { e.stopPropagation(); void runSessionAction(() => onRevive(session.id)); }}
-                  >↺</button>
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        const trimmed = renameValue.trim();
+                        if (trimmed && trimmed !== session.name) onRename(session.id, trimmed);
+                        setRenamingId(null);
+                        requestAnimationFrame(() => activeItemRef.current?.focus());
+                      }
+                      if (e.key === 'Escape') {
+                        setRenamingId(null);
+                        requestAnimationFrame(() => activeItemRef.current?.focus());
+                      }
+                      e.stopPropagation();
+                    }}
+                    onClick={(e) => e.stopPropagation()}
+                  />
+                ) : (
+                  <span className="session-item__name">{session.name}</span>
                 )}
-                <button
-                  className="btn btn--micro btn--danger"
-                  tabIndex={-1}
-                  title="Archive session"
-                  onClick={(e) => { e.stopPropagation(); void runSessionAction(() => onArchive(session.id)); }}
-                >✕</button>
+              </div>
+              <div className="session-item__meta">
+                <span className="session-item__agent">{session.agent === 'opencode' ? 'OpenCode' : 'Copilot'}</span>
+                {session.project && <span className="session-item__project">[ {session.project} ]</span>}
               </div>
             </div>
-            <div className="session-item__meta">
-              <span className="session-item__agent">{session.agent === 'opencode' ? 'OpenCode' : 'Copilot'}</span>
-              {session.project && <span className="session-item__project">[ {session.project} ]</span>}
+            <SessionPrTags sessionId={session.id} showSuggestions onOpen={openPr} onContextMenu={openPrMenu} />
+            <div className="session-item__actions">
+              {session.dead && (
+                <button
+                  className="btn btn--micro"
+                  tabIndex={-1}
+                  title="Revive session"
+                  onClick={(e) => { e.stopPropagation(); void runSessionAction(() => onRevive(session.id)); }}
+                >↺</button>
+              )}
+              <button
+                className="btn btn--micro btn--danger"
+                tabIndex={-1}
+                title="Archive session"
+                onClick={(e) => { e.stopPropagation(); void runSessionAction(() => onArchive(session.id)); }}
+              >✕</button>
             </div>
           </li>
         ))}
@@ -426,27 +479,35 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
                   key={session.id}
                   className="session-item session-item--archived"
                 >
-                  <div className="session-item__top">
-                    <StateIndicator state={session.warm ? 'warm' : 'cold'} />
-                    <span className="session-item__name">{session.name}</span>
-                    <div className="session-item__actions session-item__actions--archived">
-                      <button
-                        className="btn btn--micro"
-                        tabIndex={-1}
-                        title="Restore session"
-                        onClick={(e) => { e.stopPropagation(); void runSessionAction(() => onUnarchive(session.id)); }}
-                      >↺</button>
-                      <button
-                        className="btn btn--micro btn--danger"
-                        tabIndex={-1}
-                        title="Destroy session"
-                        onClick={(e) => { e.stopPropagation(); setPendingDestroyId(session.id); }}
-                      >✕</button>
+                  <div className="session-item__body">
+                    <div className="session-item__top">
+                      <StateIndicator state={session.warm ? 'warm' : 'cold'} />
+                      <span className="session-item__name">{session.name}</span>
+                    </div>
+                    <div className="session-item__meta">
+                      <span className="session-item__agent">{session.agent === 'opencode' ? 'OpenCode' : 'Copilot'}</span>
+                      {session.project && <span className="session-item__project">[ {session.project} ]</span>}
                     </div>
                   </div>
-                  <div className="session-item__meta">
-                    <span className="session-item__agent">{session.agent === 'opencode' ? 'OpenCode' : 'Copilot'}</span>
-                    {session.project && <span className="session-item__project">[ {session.project} ]</span>}
+                  <SessionPrTags
+                    sessionId={session.id}
+                    showSuggestions={false}
+                    onOpen={openPr}
+                    onContextMenu={openPrMenu}
+                  />
+                  <div className="session-item__actions session-item__actions--archived">
+                    <button
+                      className="btn btn--micro"
+                      tabIndex={-1}
+                      title="Restore session"
+                      onClick={(e) => { e.stopPropagation(); void runSessionAction(() => onUnarchive(session.id)); }}
+                    >↺</button>
+                    <button
+                      className="btn btn--micro btn--danger"
+                      tabIndex={-1}
+                      title="Destroy session"
+                      onClick={(e) => { e.stopPropagation(); setPendingDestroyId(session.id); }}
+                    >✕</button>
                   </div>
                 </li>
               ))}
@@ -495,9 +556,28 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
               setRenamingId(session.id);
             }
           }}
+          onLinkPullRequest={() => startLinking(contextMenu.sessionId)}
           onClose={() => setContextMenu(null)}
         />
       )}
+
+      {prMenu && (
+        <PrContextMenu
+          x={prMenu.x}
+          y={prMenu.y}
+          url={prMenu.pr.url}
+          extraItems={prMenu.pr.status === 'linked'
+            ? [{ label: 'Unlink', onClick: () => void useSessionPrStore.getState().dismiss(prMenu.pr.sessionId, prMenu.pr.prId) }]
+            : []}
+          onClose={() => setPrMenu(null)}
+        />
+      )}
+
+      {pendingPrSwitch && (
+        <PrSwitchConfirm number={pendingPrSwitch.number} onConfirm={confirmPrSwitch} onCancel={cancelPrSwitch} />
+      )}
+
+      {linking && <TrackPrDialog link={linking.link} onClose={closeLinking} onPick={handleLinkPick} />}
 
       {draggedSession && dragPos && (
         <div

@@ -10,6 +10,8 @@ import { PrCandidate, PrList, PrListItem, PrLists, PrState } from './types';
 /** Every workspace is assumed to live under this owner (GIT4, ambiguity 1). */
 export const TRACK_PR_OWNER = 'Nykredit';
 
+export const REPO_NAME = /^[A-Za-z0-9._-]+$/;
+
 /**
  * Per-list cap for the searched lists (requirement 2.1, ambiguity 9).
  * Applied *after* merge and precedence; `OTHER` is never capped.
@@ -210,6 +212,14 @@ export function orderCandidates(
   return [...drafts, ...ready, ...done];
 }
 
-function compareDesc(a: string, b: string): number {
+export function preferBranches(candidates: PrCandidate[], branches: readonly string[]): PrCandidate[] {
+  const preferred = new Set(branches);
+  return [
+    ...candidates.filter((c) => preferred.has(c.headRefName)),
+    ...candidates.filter((c) => !preferred.has(c.headRefName)),
+  ];
+}
+
+export function compareDesc(a: string, b: string): number {
   return (Date.parse(b) || 0) - (Date.parse(a) || 0);
 }

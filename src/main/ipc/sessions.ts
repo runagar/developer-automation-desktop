@@ -2,6 +2,7 @@ import { IpcMain } from 'electron';
 import { SessionManager } from '../sessions';
 import { ShellTmuxManager } from '../shellTmux';
 import { NotesManager } from '../notes';
+import { SessionPrTracker } from '../sessionPrTracker';
 import type { CreateSessionOptions } from '../types';
 
 export function registerSessionHandlers(
@@ -9,6 +10,7 @@ export function registerSessionHandlers(
   sessionManager: SessionManager,
   shellTmuxManager: ShellTmuxManager,
   notesManager: NotesManager,
+  sessionPrTracker: SessionPrTracker,
 ): void {
   ipcMain.handle('sessions:get', () => sessionManager.getSessions());
 
@@ -21,6 +23,7 @@ export function registerSessionHandlers(
     await shellTmuxManager.destroy(id);
     notesManager.destroySessionNotes(id);
     await sessionManager.destroySession(id);
+    await sessionPrTracker.destroySession(id);
   });
 
   ipcMain.handle('sessions:archive', (_event, id: string) => {

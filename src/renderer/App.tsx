@@ -31,6 +31,7 @@ import { useJiraStore, initJiraStore } from './stores/jiraStore';
 import { useLayoutStore } from './stores/layoutStore';
 import { useWorkspaceStore } from './stores/workspaceStore';
 import { STALE_MS, useGitHubStore } from './stores/githubStore';
+import { registerSessionPrListeners, useSessionPrStore } from './stores/sessionPrStore';
 import { useTabPolling } from './hooks/useTabPolling';
 import {
   initSessionStore,
@@ -68,6 +69,13 @@ export default function App(): React.ReactElement {
   useTabPolling('tab-pull-request', STALE_MS, (reason) => {
     if (reason === 'activate') maybePollTick();
     else pollTick();
+  });
+
+  const sessionPrPollTick = useSessionPrStore((s) => s.pollTick);
+  const sessionPrMaybePollTick = useSessionPrStore((s) => s.maybePollTick);
+  useTabPolling('agent-smith', STALE_MS, (reason) => {
+    if (reason === 'activate') sessionPrMaybePollTick();
+    else sessionPrPollTick();
   });
 
   // Requirement 6.5: re-acquire a token on startup. Fired async and never
@@ -117,6 +125,8 @@ export default function App(): React.ReactElement {
     document.addEventListener('keydown', handler);
     return () => document.removeEventListener('keydown', handler);
   }, []);
+
+  useEffect(() => registerSessionPrListeners(), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -212,6 +222,7 @@ export default function App(): React.ReactElement {
     useLayoutStore.getState().destroyLinkedPanels(id);
     useSessionStore.getState().removeSession(id);
     useJiraStore.getState().cleanupSession(id);
+    useSessionPrStore.getState().cleanupSession(id);
   }, []);
 
   const handleArchiveSession = useCallback(async (id: string) => {

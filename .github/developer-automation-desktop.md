@@ -80,7 +80,7 @@ An app-wide task list that floats above whichever tab is active. Open tasks can 
     - It autosaves 500 ms after typing stops.
     - Blur and unmount flush the save.
     - It shows the raw syntax.
-- **External References:** chips (`state-chip--neutral`), labelled by `parseRef`:
+- **External References:** chips (`state-chip--neutral`, plus the shared `state-chip--link` for a link), labelled by `parseRef`:
   - Rules:
     - An `http(s)` address is a link.
     - `[text|address]` shows `text`; the address follows the **last** `|`, because page titles contain pipes.
@@ -228,7 +228,8 @@ Three lists: `CREATED`, `REVIEWING` and `OTHER`. The first two are searched acro
 - Refreshed by the auto-refresh loop below, and on demand. One in-flight guard stops focus storms stacking requests.
 - **Section headers are a flex row, not a button**: a toggle button plus an optional action slot (every section's `hide drafts` checkbox, and `OTHER`'s `+ TRACK PR`). A button cannot contain a button, and the action must work whether the section is open or collapsed. Collapse state is held by the pane, memory-only, so adding a PR can expand `OTHER`. The header is the shared `CollapsibleSection` component (`collapsible-section__*`), also used by the TODO list; each action takes `collapsible-section__action`.
 - **`hide drafts`** is per section and persists to `dad-git-hide-drafts` as `{ created, reviewing, other }` booleans, read through `parseHideDrafts` (anything but `true` is off). It filters locally — never refetches — and hides exactly the rows badged `DRAFT` (`isOpenDraft`: open *and* draft), so a closed draft in `OTHER` stays visible, as do `OTHER` entries with no fetched row. Header counts and the toolbar summary count visible rows only, and a `N drafts hidden` line (`pull-request-list__hidden`) closes the section, replacing `nothing here` when every row is a draft. The checkbox uses the shared `.checkbox-toggle` from `pipboy.css`, as do the Track PR dialog's filters.
-- **Right-click a row → `Copy link to GitHub`** (`PrContextMenu`, shared with the viewer title). Each `Row` owns its menu state and renders the menu as a sibling of the row button, which cannot contain it. The minimal `OTHER` rows (not loaded yet, or unavailable) have no `url` and so no menu.
+- **Right-click a row → `Copy link to GitHub`** (`PrContextMenu`, shared with the viewer title and the session tags, which add items through `extraItems`). Each `Row` owns its menu state and renders the menu as a sibling of the row button, which cannot contain it. The minimal `OTHER` rows (not loaded yet, or unavailable) have no `url` and so no menu.
+- **Selecting a row goes through `useOpenPullRequest`**, the same guard the session tags use: `selectIntent` decides, and `PrSwitchConfirm` asks before leaving a review in progress.
 
 ### OTHER section and the Track Pull Request dialog (GIT4)
 **Persistence.** `OTHER` stores identities only: `PrOtherEntry { id, owner, repo, number }` in `localStorage` key `dad-git-other-prs`. Row data is never stored, because it would go stale. The key is loaded through `parseOtherEntries`, which validates every field, de-duplicates by node id and degrades a corrupt payload to an empty list. Its only size guard is a 1 MB runaway ceiling; the list itself is uncapped.
@@ -254,6 +255,7 @@ Three lists: `CREATED`, `REVIEWING` and `OTHER`. The first two are searched acro
 - **Picking a PR** closes the dialog, then `addOther(candidate)` (an upsert: refreshes a renamed repository's identity, clears an unavailable mark, never duplicates), then expands `OTHER`, then routes through the pane's `handleSelect`. The pending-review confirmation therefore gates only the viewer switch; the PR is added regardless. The new row starts provisional (`candidateToListItem`: `mergeable: UNKNOWN`, no checks, no reviewers) and is completed by `syncListRow` when the viewer loads it. `syncListRow` covers `OTHER` and mirrors `state` too.
 - **Layering.** The dialog lives inside the PR list panel's DOM, so its `.dialog-overlay` is raised into the **top layer** with `useTopLayer(ref, { anchorToParent: false })`. Every panel is its own stacking context, so a sibling panel would otherwise paint over it. `.dialog-overlay[popover]` in `pipboy.css` undoes the UA popover defaults. The repository `Dropdown` opens later and so stacks above it.
 - **Focus.** The dialog carries `data-focus-trap`. The Workspace Tab handler returns early for focus inside such an element (beside its `.dropdown` skip, and for `Ctrl+Tab` too), and the dialog runs its own Tab wrap. Focus moves to the repository trigger on open and back to `+ TRACK PR` on close. ESC, `CANCEL` and the backdrop all close it.
+- **Link mode (GIT7).** With its `link` prop the same dialog links a PR to a session instead: it marks `LINKED` rather than `ADDED`, keeps its repository choice local, starts with drafts shown and lists the session's branches first. See *Session pull requests (GIT7)*.
 
 ### PR Viewer panel
 Header, subtab strip (`OVERVIEW` / `COMMITS` / `DIFF`) and the actions that apply across all three.
@@ -410,6 +412,7 @@ On startup, a full-viewport splash screen displays a DAD joke:
 - Restore an archived session to bring it back to the active list and reattach to the running tmux session.
 - Permanently destroy a session from the archived list with confirmation (kills the tmux session).
 - Revive a dead session without losing its scrollback.
+- Pull requests a session produced are shown as tags beside it, suggested from the branches it worked on (see *Session pull requests (GIT7)*).
 
 ### Customizable dashboard
 The main workspace is a **24×24 virtual grid** of draggable, resizable panels. Multiple instances of the same panel type can exist simultaneously (e.g. two terminal panels showing different sessions). The grid system is custom-built with React + pointer events (no third-party windowing library), adapted from the pattern in `src/renderer/dashboard/`.
@@ -622,9 +625,82 @@ Order matters: `awaiting` is checked first because a modal hides the working/pro
 - No chunk-tail bridging needed — `capture-pane` returns complete lines.
 - The polling loop is managed by `StatePoller`, not `PtySession`. `poll()` holds a re-entrancy guard so a slow cycle cannot overlap the next tick.
 - The tick also drives the archived-session reaper via `onReap`, which **must run even when there are no pollable sessions** — otherwise a user whose sessions are all archived would never have them demoted. The poller passes its tmux snapshot to the reaper to avoid a second subprocess.
+- **An optional `onTick` hook runs on every tick, alongside the polling and in its own `try/catch`.** It is how GIT7 records branches. It must never wait behind `onReap`, whose `reconcileWarmth` can block on a session lock, and a failing reap must never skip it.
+- **`onStateChange(id, state, previous)` carries the state the session had at the start of the tick**, so a consumer can react to transitions (GIT7 looks up PRs on `running`/`awaiting` → `idle`) without reading the DB first.
 - **A tick reads tmux once, never once per session.** Spawning a child process blocks the Electron main thread for several milliseconds (fork plus waiting for exec), and that thread also handles window input. Three tmux calls per OpenCode session (`has-session`, `list-panes`, `show-environment`) froze it for 150–700 ms every 3 s with a handful of sessions, which made resizing the window unreliable (see *Window resizing (WSLg)*). `snapshotTmux()` lists every `smith-*` session with its panes in one `list-panes -a` call, and `isAgentTmuxAlive`, `getOpenCodeConnection`, `isLegacyOpenCodeRuntime` and `readSessionState` answer from it when it is passed in. Copilot's `capture-pane` is the only per-session subprocess left.
 - **A runtime's environment is read once per tmux session `identity`** (`<server pid>:<session id>`). The variables DAD creates a runtime with never change while that tmux session lives, and a session recreated under the same name gets a new identity, so the cache cannot serve another runtime's port or password. Lifecycle paths (create, revive, kill) call these functions without a snapshot and always ask tmux.
 - `reconcileWarmth` decides from the snapshot, which predates the session lock. A kill is irreversible, so a runtime the snapshot shows as not warm is checked again against a fresh snapshot first.
+
+### Session pull requests (GIT7)
+The Sessions panel shows the pull requests a session produced as tags to the right of its name, agent and project. DAD suggests them from the branches the session has worked on, and the user confirms them; a PR can also be linked by hand.
+
+**Why branches.** Normally one session works on one branch. A PR is suggested when its source branch was checked out in the session's working directory, which catches PRs created by the agent, in the Shell panel or on github.com, and depends on no agent-internal format.
+- **Rejected: scanning terminal output.** DAD only receives a session's output while a panel shows it, and both agent TUIs are full-screen, so a link scrolls out of reach. Shell output is used only as a "check now" trigger.
+- **Deferred: reading agent conversation logs** (Copilot's `session-state/<id>/events.jsonl` records `gh pr create` and its output). Precise, but the formats are undocumented and the files are large.
+- **Known gaps, all accepted:**
+  - Two sessions sharing a directory both get the suggestion. That is wanted when one session reviews the other's PR.
+  - An agent's throwaway worktree outside the working directory is not seen.
+  - A branch checked out *and left again* within a few seconds, or while DAD was closed, is missed.
+
+**Recording branches** (`gitHead.ts`, `SessionPrTracker.recordBranches`):
+- **Reading:** on every poll tick, and once at `renderer:ready` before `restoreSessions()`, each **unarchived** session's working directory has its `.git/HEAD` read with `fs.promises`. Dead sessions are included. A `.git` file (worktree or submodule) is followed through its `gitdir:` pointer. It never runs `git`, because spawns on the tick block the main thread.
+- **Filtering:** a detached HEAD, `main` and `develop` are ignored (`IGNORED_BRANCHES`).
+- **Writing:** a branch is written only when it differs from the last one read for that session.
+- **Retention:** each session keeps its 10 most recently seen branches (`session_branches`, `MAX_RECORDED_BRANCHES`).
+
+**Lookups** (`SessionPrTracker.requestLookup`):
+- **Triggers:**
+  - A session's turn ends: `running` or `awaiting` → `idle`, as seen by the poller. Only that session is looked up.
+  - A PR link not seen in that session in the last 5 minutes appears in its Shell panel's output. A 200-character tail buffer catches links split across chunks, and the lookup is debounced 2 s. The 5-minute memory exists because tmux repaints the whole screen on every attach, resize and switch, re-printing old links.
+  - The Agent Smith tab polls through `useTabPolling('agent-smith', STALE_MS, …)`: every 5 minutes while the tab is active and the window focused, and on activation only when the last full lookup is older than `STALE_MS`. This is GIT3's rule.
+- **One single-flight job:** requests made while a lookup runs are merged and served by exactly one follow-up run. A run first waits for a branch recording in flight.
+- **One GraphQL document** (`buildSessionPrQueries`), chunked at 50 ids and 50 `(repo, branch)` pairs:
+  - `nodes(ids:)` refreshes **every** stored PR, across all sessions and including archived ones, on every run.
+  - Aliased `repository(owner: $owner, name: $rN) { bN_M: pullRequests(headRefName: $bN_M, states: [OPEN, MERGED], first: 5) }` discovers PRs for the sessions in scope. Ids, repo names and branch names travel only as variables.
+  - A run with nothing to ask makes no `gh` call.
+- **Repository:** a session's repository is `Nykredit/<workspace repo>`, resolved through its `project` workspace key (GIT4's rule). A session without a workspace gets no suggestions but can still be linked by hand. A repository GitHub cannot resolve comes back as a tolerated `NOT_FOUND`, not as an error.
+- **Reconciling** (`reconcileSessionPrs`, pure):
+  - A PR becomes a suggestion when it is `OPEN` (drafts included), or `MERGED` after **its** session was created, and the session has no row for it of any status.
+  - A suggestion closed without merging is withdrawn. Linked PRs are never removed automatically.
+  - Only snapshots that actually changed are returned. better-sqlite3's `changes` counts matched rows, not modified ones, so it cannot answer "did anything change".
+- **Writing and pushing:** `apply` runs in one transaction, against the session ids read **in the same synchronous turn**, so a session destroyed mid-lookup gets no rows. The renderer is pushed `sessionPrs:changed` only when something changed.
+- **Back-off:** `GitHubUnavailableError`, `GitHubAuthError` or `GitHubServerError` pause background lookups for 5 minutes; `GitHubRateLimitError` pauses them until its `resetAt`. User actions are never paused.
+
+**Storage** (`SessionPrManager`, on the notes DB handle like `TodoManager`):
+- `session_prs` holds identity, status (`suggested` | `linked` | `dismissed`), the branch that produced a suggestion, and a **snapshot** (title, state, draft, url).
+- The snapshot is deliberately persisted, unlike `OTHER`'s identity-only rule. Tags have no loading state, and must render correctly at startup, offline and on archived sessions. Every lookup overwrites it.
+- `dismissed` never leaves the main process.
+- **Unlink is a dismissal, not a delete.** A deleted row would be suggested again by the next lookup while the branch is still recorded. Linking by hand clears a dismissal.
+- Both tables are cleared on destroy, after the session row is gone (`ipc/sessions.ts` → `SessionPrTracker.destroySession`).
+
+**Tags** (`SessionPrTags`):
+- **Layout:** a session row is a flex row: `.session-item__body` (name line, then agent and project), then the tags, vertically centred, then the hover actions, pushed right with `margin-left: auto`. The tags shrink first (`flex-shrink: 100`): chips wrap until the widest one no longer fits, and only then does the name ellipsise. Archived rows use the same layout.
+- **Chip:** an outlined `state-chip--neutral` `state-chip--link` button, 24 px tall.
+  - **Icon:** a lucide icon gives the state: `GitPullRequest` (open), `GitPullRequestDraft`, `GitMerge`, `GitPullRequestClosed`.
+  - **Text:** `--c-bright` for open and draft, `--c-mid` for merged and closed. A suggestion has a dashed border, `--c-mid` text and a trailing `?`.
+  - **Label:** a row with **one** tag shows only the icon; with several, each adds `#<n>`. The count is of the tags shown, suggestions included.
+  - **Tooltip:** always `owner/repo #n title`, plus, for a suggestion, the branch that produced it.
+- **Suggestions** carry `✓` (link) and `✕` (dismiss), in a slot that always takes its space and only toggles `visibility`. Toggling `display` would rewrap the line under the pointer and flicker. Both buttons `preventDefault` on `mousedown` because they unmount on click.
+- **Archived sessions** show linked tags only. Their suggestions return when the session is restored.
+- **Chip interactions inside the session row:**
+  - The chip is a `<button>` with `tabIndex={-1}`: a press never starts a session drag, and Tab still cycles sessions.
+  - `click`, `dblclick` and `contextmenu` stop propagation, so the row never selects the session, spawns panels or opens its own menu.
+  - The tag's right-click menu is the shared `PrContextMenu` (`Copy link to GitHub`, plus `Unlink` on linked tags through its `extraItems`). `SessionList` renders it **outside** the `<li>`, because React events bubble through the component tree even from the top layer.
+
+**Opening a PR from a tag:**
+- **Switching tab:** `showPanel('pr-viewer', 'tab-pull-request')` makes the viewer visible and brings it to front, then `setActiveTab('tab-pull-request')`. `togglePanelVisible` would hide an already-visible viewer.
+- **The pending-review guard:** `selectIntent` decides between `none`, `reload`, `confirm` and `select`. `useOpenPullRequest` acts on it, and `PrSwitchConfirm` holds the `Leave the review in progress?` dialog. The PR list's own row selection uses the same three.
+- **Click guard:** `suppressClicksFor(500)` (`utils/clickGuard.ts`) swallows pointer and click events for half a second after the switch. Otherwise the second click of a habitual double-click would land on the PULL! tab, whose PR list sits under the Sessions panel's default position, and open whichever PR row is there.
+
+**Linking by hand:** the session menu's `Link pull request…` reuses `TrackPrDialog` with its `link` prop.
+- The title is `LINK PULL REQUEST`.
+- The session's workspace is preselected. A session without one falls back to the remembered choice, and changing the repository here is never written back to `dad-git-track-pr-workspace`.
+- `show drafts` starts checked.
+- Already-linked PRs carry `LINKED`, and re-picking one does nothing.
+- PRs from the session's recorded branches are listed first (`preferBranches`).
+- The panel root is focused before the dialog opens, so closing it restores focus inside the panel. The context-menu item it would otherwise return to has unmounted, which would leave focus on `<body>` and disable Tab navigation.
+
+**IPC channels:** `sessionPrs:list`, `sessionPrs:lookup`, `sessionPrs:link`, `sessionPrs:confirm`, `sessionPrs:dismiss` (also used to unlink), `sessionPrs:branches`, and the push `sessionPrs:changed`. They are registered in `ipc/sessionPrs.ts`, which validates every argument (`parseLinkCandidate`), bound in `preload.ts` and typed in `IpcApi`.
 
 ### Jira issue overview
 The Jira pane is a dashboard panel (`jira`) that displays issue details for a session. Multiple Jira panel instances can exist per session (unique among panel types — terminals and shells are limited to one linked panel per session), each linked to a specific session or following the active session (Default mode). Each Jira panel maintains its own issue state independently.
