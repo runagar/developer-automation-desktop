@@ -54,7 +54,7 @@ describe('useSessionPrStore', () => {
       sessionPrsLookup: vi.fn().mockResolvedValue(undefined),
     };
     vi.stubGlobal('window', { dad });
-    useSessionPrStore.setState({ bySession: {}, lastFullLookupAt: null, fullLookupInFlight: false });
+    useSessionPrStore.setState({ bySession: {}, byPr: {}, lastFullLookupAt: null, fullLookupInFlight: false });
     useSessionPrStore.getState().cleanupSession('s1');
   });
 
@@ -131,5 +131,20 @@ describe('useSessionPrStore', () => {
 
     // Then
     expect(useSessionPrStore.getState().bySession).toEqual({});
+    expect(useSessionPrStore.getState().byPr).toEqual({});
+  });
+
+  it('projects only confirmed relationships and preserves unchanged id arrays across snapshot refreshes', () => {
+    // Given
+    useSessionPrStore.getState().apply([pr(), pr({ sessionId: 's2', status: 'suggested' })]);
+    const before = useSessionPrStore.getState().byPr.PR_1;
+    // When
+    useSessionPrStore.getState().apply([pr({ title: 'Renamed' }), pr({ sessionId: 's2', status: 'suggested' })]);
+    const unchanged = useSessionPrStore.getState().byPr.PR_1;
+    useSessionPrStore.getState().apply([pr(), pr({ sessionId: 's2' })]);
+    // Then
+    expect(before).toEqual(['s1']);
+    expect(unchanged).toBe(before);
+    expect(useSessionPrStore.getState().byPr.PR_1).toEqual(['s1', 's2']);
   });
 });

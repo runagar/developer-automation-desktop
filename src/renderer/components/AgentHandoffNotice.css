@@ -1,0 +1,5 @@
+.agent-handoff-notice { flex-shrink: 0; max-height: 35%; overflow-y: auto; border-bottom: 1px solid var(--c-dim); padding: 4px 8px; }
+.agent-handoff-notice__entry + .agent-handoff-notice__entry { margin-top: 6px; }
+.agent-handoff-notice__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.agent-handoff-notice__status { font-size: 0.62rem; color: var(--c-mid); }
+.agent-handoff-notice__error { margin-top: 4px; font-size: 0.66rem; color: var(--c-warn); overflow-wrap: anywhere; }

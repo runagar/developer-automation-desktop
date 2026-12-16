@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { PrCandidate, SessionPr } from '../../main/types';
+import { SessionPrLinkInput, SessionPr } from '../../main/types';
 import { compareDesc } from '../../main/githubPrLists';
 import { findPrLinks } from '../utils/prLinks';
 import { STALE_MS } from './githubStore';
@@ -50,6 +50,7 @@ export function groupSessionPrs(
 
 interface SessionPrStore {
   bySession: Record<string, SessionPr[]>;
+  byPr: Record<string, string[]>;
   lastFullLookupAt: number | null;
   fullLookupInFlight: boolean;
 
@@ -58,7 +59,7 @@ interface SessionPrStore {
   lookup: (sessionIds?: string[]) => Promise<void>;
   pollTick: () => void;
   maybePollTick: () => void;
-  link: (sessionId: string, candidate: PrCandidate) => Promise<void>;
+  link: (sessionId: string, candidate: SessionPrLinkInput) => Promise<void>;
   confirm: (sessionId: string, prId: string) => Promise<void>;
   dismiss: (sessionId: string, prId: string) => Promise<void>;
   handleShellOutput: (sessionId: string, data: string) => void;
@@ -67,11 +68,22 @@ interface SessionPrStore {
 
 export const useSessionPrStore = create<SessionPrStore>((set, get) => ({
   bySession: {},
+  byPr: {},
   lastFullLookupAt: null,
   fullLookupInFlight: false,
 
   apply: (prs) => {
-    set((s) => ({ bySession: groupSessionPrs(prs, s.bySession) }));
+    set((s) => {
+      const byPr: Record<string, string[]> = {};
+      for (const pr of prs) {
+        if (pr.status === 'linked') (byPr[pr.prId] ??= []).push(pr.sessionId);
+      }
+      for (const [id, ids] of Object.entries(byPr)) {
+        const before = s.byPr[id];
+        if (before?.length === ids.length && before.every((value, i) => value === ids[i])) byPr[id] = before;
+      }
+      return { bySession: groupSessionPrs(prs, s.bySession), byPr };
+    });
   },
 
   load: async () => {
@@ -139,11 +151,7 @@ export const useSessionPrStore = create<SessionPrStore>((set, get) => ({
     const pending = shellTimers.get(sessionId);
     if (pending) clearTimeout(pending);
     shellTimers.delete(sessionId);
-    set((s) => {
-      if (!(sessionId in s.bySession)) return s;
-      const { [sessionId]: _removed, ...rest } = s.bySession;
-      return { bySession: rest };
-    });
+    get().apply(Object.values(get().bySession).flat().filter((pr) => pr.sessionId !== sessionId));
   },
 }));
 

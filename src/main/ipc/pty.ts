@@ -32,6 +32,10 @@ export function registerPtyHandlers(
     sessionManager.ptyResizePanel(panelInstanceId, cols, rows);
   });
 
+  ipcMain.handle('pty:preparePrPaste', (_event, request: unknown) => sessionManager.preparePrPaste(request));
+  ipcMain.handle('pty:pastePrReference', (_event, request: unknown, token: unknown) =>
+    sessionManager.pastePrReference(request, token));
+
   // Shell tmux (panel-instance-aware)
   ipcMain.handle('shell:attach', (_event, sessionId: string, panelInstanceId: string, workingDir: string, cols?: number, rows?: number) =>
     shellTmuxManager.attach(sessionId, panelInstanceId, workingDir, cols, rows)

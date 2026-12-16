@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { PrSubtab, useGitHubStore } from '../stores/githubStore';
 import { cn } from '../utils/cn';
 import PrHeader from './PrHeader';
+import PrSessionLinks from './PrSessionLinks';
 import PrActions from './PrActions';
 import PrOverview from './PrOverview';
 import PrCommits from './PrCommits';
@@ -87,6 +88,7 @@ export default function PrViewerPane(): React.ReactElement {
       {detail && (
         <>
           <PrHeader summary={detail.summary} />
+          <PrSessionLinks prId={detail.summary.id} />
 
           <div className="panel-subtabs">
             {SUBTABS.map((tab) => (

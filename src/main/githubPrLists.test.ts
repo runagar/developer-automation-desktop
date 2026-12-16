@@ -21,6 +21,7 @@ function item(id: string): PrListItem {
     mergeable: 'MERGEABLE',
     mergeState: 'CLEAN',
     checks: 'SUCCESS',
+    createdAt: '2026-09-20T00:00:00Z',
     updatedAt: '2026-09-21T00:00:00Z',
     reviewers: [],
   };
@@ -243,6 +244,7 @@ describe('candidateToListItem', () => {
     expect(row).toMatchObject({
       id: 'x', number: 42, owner: 'Nykredit', repo: 'rs-consent', state: 'MERGED', isDraft: true,
       checks: 'NONE', mergeable: 'UNKNOWN', reviewers: [],
+      createdAt: c.createdAt,
     });
   });
 });

@@ -5,12 +5,16 @@
  * argued about. Also imported by the renderer.
  */
 
-import { PrCandidate, PrList, PrListItem, PrLists, PrState } from './types';
+import { PrCandidate, PrList, PrListItem, PrLists, PrRef, PrState } from './types';
 
 /** Every workspace is assumed to live under this owner (GIT4, ambiguity 1). */
 export const TRACK_PR_OWNER = 'Nykredit';
 
 export const REPO_NAME = /^[A-Za-z0-9._-]+$/;
+
+export function formatRef(ref: PrRef): string {
+  return `${ref.owner}/${ref.repo}#${ref.number}`;
+}
 
 /**
  * Per-list cap for the searched lists (requirement 2.1, ambiguity 9).
@@ -179,6 +183,7 @@ export function candidateToListItem(candidate: PrCandidate): PrListItem {
     mergeable: 'UNKNOWN',
     mergeState: 'UNKNOWN',
     checks: 'NONE',
+    createdAt: candidate.createdAt,
     updatedAt: candidate.updatedAt,
     reviewers: [],
   };

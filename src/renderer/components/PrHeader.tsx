@@ -9,6 +9,7 @@ import PrTitleEditor from './PrTitleEditor';
 import ReviewersMenu from './ReviewersMenu';
 import BranchPair from './BranchPair';
 import PrContextMenu, { MenuPosition } from './PrContextMenu';
+import { toPrState } from '../../main/githubPrLists';
 
 interface Props {
   summary: PrSummary;
@@ -301,7 +302,7 @@ export default function PrHeader({ summary }: Props): React.ReactElement {
       </div>
 
       {titleMenuAt && (
-        <PrContextMenu {...titleMenuAt} url={summary.url} onClose={() => setTitleMenuAt(null)} />
+        <PrContextMenu {...titleMenuAt} url={summary.url} pr={{ ...summary, state: toPrState(summary.state) }} onClose={() => setTitleMenuAt(null)} />
       )}
 
       {confirmUpdate && (

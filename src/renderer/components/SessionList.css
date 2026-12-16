@@ -22,33 +22,6 @@
 }
 
 /* New session controls */
-.session-list__agent {
-  position: relative;
-  display: flex;
-  flex-shrink: 0;
-}
-.session-list__agent-btn {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 0.7rem;
-}
-/* Every label occupies the same grid cell, so the trigger is always as wide
-   as the widest agent name rather than resizing on selection. */
-.session-list__agent-label {
-  display: grid;
-}
-.session-list__agent-option {
-  grid-area: 1 / 1;
-  text-align: right;
-}
-.session-list__agent-option--sizer {
-  visibility: hidden;
-}
-.dropdown.session-list__agent-menu {
-  left: anchor(left);
-  right: auto;
-}
 .session-list__error {
   padding: 8px;
   color: var(--c-error);

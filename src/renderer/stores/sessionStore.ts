@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { Session, SessionState, SessionStartupPhase, JiraIssue } from '../../main/types';
+import { Session, SessionState, SessionStartupPhase, SessionAgent, CreateSessionOptions } from '../../main/types';
 import { useLayoutStore } from './layoutStore';
 
 interface SessionStore {
@@ -7,6 +7,11 @@ interface SessionStore {
   activeSessionId: string | null;
   attachGen: Map<string, number>;
   startupPhases: Map<string, SessionStartupPhase>;
+  newSessionAgent: SessionAgent;
+  setNewSessionAgent: (agent: SessionAgent) => void;
+  createSession: (options: CreateSessionOptions, activate?: boolean) => Promise<Session>;
+  unarchiveSession: (id: string, activate?: boolean) => Promise<void>;
+  reviveSession: (id: string, activate?: boolean) => Promise<void>;
 
   setSessions: (sessions: Session[]) => void;
   setActiveSessionId: (id: string | null) => void;
@@ -23,6 +28,36 @@ export const useSessionStore = create<SessionStore>((set, get) => ({
   activeSessionId: null,
   attachGen: new Map(),
   startupPhases: new Map(),
+  newSessionAgent: 'opencode',
+  setNewSessionAgent: (newSessionAgent) => set({ newSessionAgent }),
+
+  createSession: async (options, activate = true) => {
+    try {
+      const session = await window.dad.createSession({ ...options, agent: options.agent ?? get().newSessionAgent });
+      get().addSession(session);
+      if (activate) get().setActiveSessionId(session.id);
+      return session;
+    } catch (error) {
+      get().setSessions(await window.dad.getSessions());
+      throw error;
+    }
+  },
+
+  unarchiveSession: async (id, activate = true) => {
+    await window.dad.unarchiveSession(id);
+    if (!get().sessions.some((session) => session.id === id)) return;
+    get().bumpAttachGen(id);
+    get().updateSession(id, { archived: false, dead: false, warm: false, state: 'idle' });
+    if (activate) get().setActiveSessionId(id);
+  },
+
+  reviveSession: async (id, activate = true) => {
+    await window.dad.reviveSession(id);
+    if (!get().sessions.some((session) => session.id === id)) return;
+    get().bumpAttachGen(id);
+    get().updateSession(id, { dead: false, state: 'idle' });
+    if (activate) get().setActiveSessionId(id);
+  },
 
   setSessions: (sessions) => set({ sessions }),
 

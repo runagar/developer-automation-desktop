@@ -59,8 +59,10 @@ export class PtySession extends EventEmitter {
     });
   }
 
-  write(data: string): void {
-    this.ptyProcess?.write(data);
+  write(data: string): boolean {
+    if (!this.ptyProcess) return false;
+    this.ptyProcess.write(data);
+    return true;
   }
 
   resize(cols: number, rows: number): void {

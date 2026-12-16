@@ -1,0 +1,8 @@
+.pr-session-dialog__search {
+  width: 100%;
+  padding: 6px 8px;
+  font-family: var(--font);
+  color: var(--c-bright);
+  background: var(--c-bg);
+  border: 1px solid var(--c-dim);
+}

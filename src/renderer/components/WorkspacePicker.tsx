@@ -10,11 +10,13 @@ interface Props {
   selected: WorkspaceEntry | null;
   onSelect: (workspace: WorkspaceEntry) => void;
   autoFocus?: boolean;
+  disabled?: boolean;
+  placeholder?: string;
 }
 
 const repoTitle = (workspace: WorkspaceEntry): string => `${TRACK_PR_OWNER}/${workspace.repo}`;
 
-export default function WorkspacePicker({ groups, selected, onSelect, autoFocus }: Props): React.ReactElement {
+export default function WorkspacePicker({ groups, selected, onSelect, autoFocus, disabled, placeholder }: Props): React.ReactElement {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -32,6 +34,7 @@ export default function WorkspacePicker({ groups, selected, onSelect, autoFocus 
         aria-haspopup="listbox"
         aria-expanded={open}
         autoFocus={autoFocus}
+        disabled={disabled}
         onClick={() => setOpen((v) => !v)}
       >
         {selected ? (
@@ -40,7 +43,7 @@ export default function WorkspacePicker({ groups, selected, onSelect, autoFocus 
             <span className="workspace-picker__repo">{selected.repo}</span>
           </>
         ) : (
-          <span className="workspace-picker__repo">No workspaces</span>
+          <span className="workspace-picker__repo">{placeholder ?? 'No workspaces'}</span>
         )}
         <span className="workspace-picker__caret">▾</span>
       </button>

@@ -59,6 +59,10 @@ export function toOscColor(hex: string): string {
   return `rgb:${part(1)}/${part(3)}/${part(5)}`;
 }
 
+export function isTerminalQueryResponse(data: string): boolean {
+  return /^(?:\x1b\[(?:[?>][0-9;]*c|[0-9]+;[0-9]+R|0n|[IO])|\x1b\](?:10|11);rgb:[0-9a-fA-F]{1,4}\/[0-9a-fA-F]{1,4}\/[0-9a-fA-F]{1,4}(?:\x07|\x1b\\))+$/.test(data);
+}
+
 /**
  * OSC 10/11 colour *queries* only. The trailing `?` is what distinguishes a
  * query from copilot setting a colour — matching a set would make DAD answer

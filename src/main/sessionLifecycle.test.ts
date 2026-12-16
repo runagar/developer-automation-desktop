@@ -6,19 +6,25 @@ import * as os from 'os';
 import * as path from 'path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { SessionManager } from './sessions';
-import { createTmuxSession, hasTmuxSession, isAgentTmuxAlive, isLegacyOpenCodeRuntime, killTmuxSession, listSmithSessions, snapshotTmux, tmuxSessionName, TmuxSnapshot } from './tmux';
-import { readSessionState } from './statePoller';
-import type { CreateSessionOptions } from './types';
+import { createTmuxSession, hasTmuxSession, isAgentTmuxAlive, isLegacyOpenCodeRuntime, killTmuxSession, listSmithSessions, snapshotTmux, tmuxSessionName, TmuxSnapshot, inspectAgentPrompt } from './tmux';
+import { readSessionState, detectStateFromPane } from './statePoller';
+import type { CreateSessionOptions, PrPasteRequest } from './types';
+import prompts from './fixtures/agentPrompts.json';
 
-const pty = vi.hoisted(() => ({ spawn: vi.fn(), kill: vi.fn() }));
+const pty = vi.hoisted(() => ({ spawn: vi.fn(), kill: vi.fn(), write: vi.fn(), resize: vi.fn(), instances: [] as EventEmitter[] }));
 vi.mock('electron', () => ({}));
 vi.mock('./pty', () => ({
   PtySession: class extends EventEmitter {
+    constructor() { super(); pty.instances.push(this); }
     spawn = pty.spawn;
     kill = pty.kill;
+    write = pty.write;
+    resize = pty.resize;
   },
 }));
 vi.mock('./tmux', () => ({
+  ANSI_RE: /\x1b\[[0-9;]*m/g,
+  inspectAgentPrompt: vi.fn(),
   tmuxSessionName: (id: string) => `smith-${id.slice(0, 12)}`,
   createTmuxSession: vi.fn(),
   hasTmuxSession: vi.fn(),
@@ -28,7 +34,7 @@ vi.mock('./tmux', () => ({
   listSmithSessions: vi.fn(),
   snapshotTmux: vi.fn(),
 }));
-vi.mock('./statePoller', () => ({ readSessionState: vi.fn() }));
+vi.mock('./statePoller', () => ({ readSessionState: vi.fn(), detectStateFromPane: vi.fn().mockReturnValue(null) }));
 
 let directory: string;
 let manager: SessionManager;
@@ -57,7 +63,11 @@ beforeEach(async () => {
   });
   vi.mocked(killTmuxSession).mockImplementation(async (name) => { live.delete(name); });
   vi.mocked(readSessionState).mockResolvedValue('idle');
+  vi.mocked(detectStateFromPane).mockReturnValue(null);
   pty.spawn.mockResolvedValue(undefined);
+  pty.write.mockReturnValue(true);
+  pty.instances.length = 0;
+  vi.mocked(inspectAgentPrompt).mockResolvedValue(prompts.opencode);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   manager = new SessionManager(directory);
   await manager.initialize();
@@ -450,5 +460,288 @@ describe('renderer notifications', () => {
     client?.emit('data', 'frame');
     // Then
     expect(sentOn(send, 'pty:data')).toEqual([['pty:data', 'panel', session.id, 'frame']]);
+  });
+});
+
+describe('guarded PR paste', () => {
+  async function attached(agent: 'opencode' | 'copilot' = 'opencode'): Promise<PrPasteRequest> {
+    const session = await createReady({ workingDir: '/work', agent });
+    await manager.ptyAttach(session.id, 'panel', 120, 40);
+    vi.mocked(inspectAgentPrompt).mockResolvedValue(prompts[agent]);
+    return { sessionId: session.id, panelId: 'panel', intent: agent === 'opencode' ? 'automatic' : 'explicit',
+      ref: { owner: 'Nykredit', repo: 'rs-consent', number: 361 } };
+  }
+
+  it('writes one unsent reference to the exact prepared attachment, once', async () => {
+    // Given
+    const request = await attached();
+    const prepared = await manager.preparePrPaste(request);
+    expect(prepared.kind).toBe('ready');
+    if (prepared.kind !== 'ready') return;
+    // When
+    const result = manager.pastePrReference(request, prepared.token);
+    const again = manager.pastePrReference(request, prepared.token);
+    // Then
+    expect(result.kind).toBe('pasted');
+    expect(again.kind).toBe('blocked');
+    expect(pty.write).toHaveBeenCalledExactlyOnceWith('\x1b[200~Nykredit/rs-consent#361 \x1b[201~');
+  });
+
+  it.each(['redraw', 'resize'])('accepts a settled idle prompt after a navigation %s during the state read', async (change) => {
+    // Given
+    const request = await attached();
+    let resolve!: (state: 'idle') => void;
+    vi.mocked(readSessionState).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const pending = manager.preparePrPaste(request);
+    // When
+    if (change === 'redraw') pty.instances[0].emit('data', 'idle prompt repainted');
+    else manager.ptyResizePanel('panel', 120, 38);
+    resolve('idle');
+    const prepared = await pending;
+    // Then
+    expect(prepared.kind).toBe('ready');
+    if (prepared.kind === 'ready') expect(manager.pastePrReference(request, prepared.token).kind).toBe('pasted');
+    expect(pty.write).toHaveBeenCalledExactlyOnceWith('\x1b[200~Nykredit/rs-consent#361 \x1b[201~');
+  });
+
+  it('recaptures a frame that changes during inspection before preparing a paste', async () => {
+    // Given
+    const request = await attached();
+    vi.mocked(inspectAgentPrompt).mockImplementationOnce(async () => {
+      pty.instances[0].emit('data', 'frame changed during capture');
+      return prompts.opencode;
+    });
+    // When
+    const prepared = await manager.preparePrPaste(request);
+    // Then
+    expect(prepared.kind).toBe('ready');
+    expect(readSessionState).toHaveBeenCalledTimes(2);
+    expect(inspectAgentPrompt).toHaveBeenCalledTimes(2);
+    if (prepared.kind === 'ready') expect(manager.pastePrReference(request, prepared.token).kind).toBe('pasted');
+    expect(pty.write).toHaveBeenCalledOnce();
+  });
+
+  it('revalidates a temporarily clipped prompt while the notification layout resize settles', async () => {
+    // Given
+    const request = await attached();
+    vi.mocked(inspectAgentPrompt).mockImplementationOnce(async () => {
+      manager.ptyResizePanel('panel', 120, 38);
+      return { ...prompts.opencode, content: prompts.opencode.content.split('  ~/project')[0] };
+    });
+    // When
+    const prepared = await manager.preparePrPaste(request);
+    // Then
+    expect(prepared.kind).toBe('ready');
+    expect(readSessionState).toHaveBeenCalledTimes(2);
+    expect(inspectAgentPrompt).toHaveBeenCalledTimes(2);
+    expect(pty.write).not.toHaveBeenCalled();
+  });
+
+  it('stops rather than waiting for idle if a redraw recheck finds a running agent', async () => {
+    // Given
+    const request = await attached();
+    vi.mocked(readSessionState).mockResolvedValueOnce('idle').mockResolvedValueOnce('running');
+    vi.mocked(inspectAgentPrompt).mockImplementationOnce(async () => {
+      manager.ptyResizePanel('panel', 120, 38);
+      pty.instances[0].emit('data', 'agent started running');
+      return prompts.opencode;
+    });
+    // When
+    const prepared = await manager.preparePrPaste(request);
+    // Then
+    expect(prepared).toMatchObject({ kind: 'blocked', retryable: false });
+    expect(readSessionState).toHaveBeenCalledTimes(2);
+    expect(pty.write).not.toHaveBeenCalled();
+  });
+
+  it('bounds redraw recaptures instead of retrying an unstable prompt indefinitely', async () => {
+    // Given
+    const request = await attached();
+    vi.mocked(inspectAgentPrompt).mockImplementation(async () => {
+      pty.instances[0].emit('data', 'another redraw');
+      return prompts.opencode;
+    });
+    // When
+    const prepared = await manager.preparePrPaste(request);
+    // Then
+    expect(prepared).toMatchObject({ kind: 'blocked', retryable: false });
+    expect(inspectAgentPrompt).toHaveBeenCalledTimes(3);
+    expect(pty.write).not.toHaveBeenCalled();
+  });
+
+  it('does not retry or prepare after input arrives during the state read', async () => {
+    // Given
+    const request = await attached();
+    let resolve!: (state: 'idle') => void;
+    vi.mocked(readSessionState).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const pending = manager.preparePrPaste(request);
+    // When
+    manager.ptyWritePanel('panel', 'user input');
+    pty.write.mockClear();
+    resolve('idle');
+    const prepared = await pending;
+    // Then
+    expect(prepared).toMatchObject({ kind: 'blocked', retryable: false });
+    expect(inspectAgentPrompt).not.toHaveBeenCalled();
+    expect(pty.write).not.toHaveBeenCalled();
+  });
+
+  it.each(['panel', 'legacy'])('does not mistake %s terminal negotiation for typing during preparation', async (path) => {
+    // Given
+    const request = await attached();
+    let resolve!: (state: 'idle') => void;
+    vi.mocked(readSessionState).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const pending = manager.preparePrPaste(request);
+    // When
+    if (path === 'panel') manager.ptyWritePanel('panel', '\x1b[?1;2c');
+    else manager.ptyWrite(request.sessionId, '\x1b]10;rgb:0000/ffff/0000\x1b\\');
+    resolve('idle');
+    const prepared = await pending;
+    // Then
+    expect(prepared.kind).toBe('ready');
+    expect(pty.write).toHaveBeenCalledOnce();
+    if (prepared.kind === 'ready') expect(manager.pastePrReference(request, prepared.token).kind).toBe('pasted');
+    expect(pty.write).toHaveBeenCalledTimes(2);
+  });
+
+  it('refuses automatic Copilot preparation even when the database says idle', async () => {
+    // Given
+    const request = { ...await attached('copilot'), intent: 'automatic' };
+    // When
+    const result = await manager.preparePrPaste(request);
+    // Then
+    expect(result).toMatchObject({ kind: 'blocked', retryable: false });
+    expect(inspectAgentPrompt).not.toHaveBeenCalled();
+    expect(pty.write).not.toHaveBeenCalled();
+  });
+
+  it('allows explicit Copilot input with an unknown execution state but refuses a changed intent', async () => {
+    // Given
+    const request = await attached('copilot');
+    const prepared = await manager.preparePrPaste(request);
+    expect(prepared.kind).toBe('ready');
+    if (prepared.kind !== 'ready') return;
+    // When
+    const forged = manager.pastePrReference({ ...request, intent: 'automatic' }, prepared.token);
+    const next = await manager.preparePrPaste(request);
+    const explicit = next.kind === 'ready' ? manager.pastePrReference(request, next.token) : next;
+    // Then
+    expect(forged.kind).toBe('blocked');
+    expect(explicit.kind).toBe('pasted');
+    expect(pty.write).toHaveBeenCalledOnce();
+  });
+
+  it.each(['opencode', 'copilot'] as const)('pastes an unsent reference into a running %s agent only on explicit request', async (agent) => {
+    // Given
+    const request = { ...await attached(agent), intent: 'explicit' as const };
+    manager.handleStateChange(request.sessionId, 'running');
+    vi.mocked(readSessionState).mockResolvedValue('running');
+    vi.mocked(detectStateFromPane).mockReturnValue('running');
+    // When
+    const prepared = await manager.preparePrPaste(request);
+    // Then
+    expect(prepared.kind).toBe('ready');
+    if (prepared.kind === 'ready') expect(manager.pastePrReference(request, prepared.token).kind).toBe('pasted');
+    expect(pty.write).toHaveBeenCalledExactlyOnceWith('\x1b[200~Nykredit/rs-consent#361 \x1b[201~');
+  });
+
+  it.each(['opencode', 'copilot'] as const)('refuses a manual %s override when a fresh check finds awaiting input', async (agent) => {
+    // Given
+    const request = { ...await attached(agent), intent: 'explicit' as const };
+    manager.handleStateChange(request.sessionId, 'running');
+    vi.mocked(readSessionState).mockResolvedValue('awaiting');
+    vi.mocked(detectStateFromPane).mockReturnValue('awaiting');
+    // When
+    const prepared = await manager.preparePrPaste(request);
+    // Then
+    expect(prepared).toMatchObject({ kind: 'blocked', retryable: false, reason: expect.stringContaining('awaiting') });
+    expect(pty.write).not.toHaveBeenCalled();
+  });
+
+  it('invalidates a running manual override if an awaiting-input state arrives before commit', async () => {
+    // Given
+    const request = { ...await attached(), intent: 'explicit' as const };
+    vi.mocked(readSessionState).mockResolvedValue('running');
+    const prepared = await manager.preparePrPaste(request);
+    expect(prepared.kind).toBe('ready');
+    if (prepared.kind !== 'ready') return;
+    // When
+    manager.handleStateChange(request.sessionId, 'awaiting');
+    const result = manager.pastePrReference(request, prepared.token);
+    // Then
+    expect(result.kind).toBe('blocked');
+    expect(pty.write).not.toHaveBeenCalled();
+  });
+
+  it.each(['automatic', 'explicit'] as const)('handles a running-state poll during %s preparation according to its intent', async (intent) => {
+    // Given
+    const request = { ...await attached(), intent };
+    let resolve!: (state: 'running') => void;
+    vi.mocked(readSessionState).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const pending = manager.preparePrPaste(request);
+    // When
+    manager.handleStateChange(request.sessionId, 'running');
+    resolve('running');
+    const prepared = await pending;
+    // Then
+    expect(prepared.kind).toBe(intent === 'explicit' ? 'ready' : 'blocked');
+    expect(pty.write).not.toHaveBeenCalled();
+  });
+
+  it.each(['input', 'protocol', 'output', 'resize', 'legacy resize', 'reattach', 'archive', 'destroy', 'busy', 'expiry'])('invalidates preparation after %s', async (change) => {
+    // Given
+    const request = await attached();
+    const prepared = await manager.preparePrPaste(request);
+    expect(prepared.kind).toBe('ready');
+    if (prepared.kind !== 'ready') return;
+    // When
+    if (change === 'input') manager.ptyWritePanel('panel', 'typed');
+    if (change === 'protocol') manager.ptyWritePanel('panel', '\x1b[?1;2c');
+    if (change === 'output') pty.instances[0].emit('data', 'changed frame');
+    if (change === 'resize') manager.ptyResizePanel('panel', 120, 38);
+    if (change === 'legacy resize') manager.ptyResize(request.sessionId, 120, 38);
+    if (change === 'reattach') await manager.ptyAttach(request.sessionId, 'panel', 120, 40);
+    if (change === 'archive') await manager.archiveSession(request.sessionId);
+    if (change === 'destroy') await manager.destroySession(request.sessionId);
+    if (change === 'busy') manager.handleStateChange(request.sessionId, 'running');
+    if (change === 'expiry') vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 3000);
+    pty.write.mockClear();
+    const result = manager.pastePrReference(request, prepared.token);
+    // Then
+    expect(result.kind).toBe('blocked');
+    expect(pty.write).not.toHaveBeenCalled();
+  });
+
+  it('does not prepare a stale attachment when async checks finish after a switch', async () => {
+    // Given
+    const request = await attached();
+    let resolve!: (value: typeof prompts.opencode) => void;
+    vi.mocked(inspectAgentPrompt).mockReturnValueOnce(new Promise((done) => { resolve = done; }));
+    const pending = manager.preparePrPaste(request);
+    await vi.waitFor(() => expect(inspectAgentPrompt).toHaveBeenCalledOnce());
+    // When
+    await manager.ptyAttach(request.sessionId, 'panel', 120, 40);
+    resolve(prompts.opencode);
+    const result = await pending;
+    // Then
+    expect(result.kind).toBe('blocked');
+    expect(pty.write).not.toHaveBeenCalled();
+  });
+
+  it('reports an uncertain write without retrying it', async () => {
+    // Given
+    const request = await attached();
+    const prepared = await manager.preparePrPaste(request);
+    expect(prepared.kind).toBe('ready');
+    if (prepared.kind !== 'ready') return;
+    pty.write.mockImplementationOnce(() => { throw new Error('write failed'); });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // When
+    const result = manager.pastePrReference(request, prepared.token);
+    const again = manager.pastePrReference(request, prepared.token);
+    // Then
+    expect(result.kind).toBe('uncertain');
+    expect(again.kind).toBe('blocked');
+    expect(pty.write).toHaveBeenCalledOnce();
   });
 });

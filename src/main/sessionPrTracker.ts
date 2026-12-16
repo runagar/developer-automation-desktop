@@ -10,7 +10,7 @@ import {
   BranchHit, BranchTarget, LOOKUP_PAUSE_MS, PrSnapshot, buildSessionPrQueries, candidateToSnapshot,
   isRecordableBranch, readSessionPrResponse, reconcileSessionPrs, targetKey,
 } from './sessionPrPolicy';
-import { PrCandidate, Session, SessionPr, WorkspaceEntry } from './types';
+import { SessionPrLinkInput, Session, SessionPr, WorkspaceEntry } from './types';
 
 export interface SessionPrTrackerDeps {
   store: SessionPrManager;
@@ -69,7 +69,8 @@ export class SessionPrTracker {
     return this.running;
   }
 
-  link(sessionId: string, candidate: PrCandidate): void {
+  link(sessionId: string, candidate: SessionPrLinkInput): void {
+    if (!this.deps.getSessions().some((session) => session.id === sessionId)) throw new Error('Session no longer exists');
     this.deps.store.link(sessionId, candidateToSnapshot(candidate), this.nowIso());
     this.notify();
   }

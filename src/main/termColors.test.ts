@@ -1,10 +1,35 @@
 import { describe, it, expect } from 'vitest';
-import { answerColorQueries, toOscColor } from './termColors';
+import { answerColorQueries, isTerminalQueryResponse, toOscColor } from './termColors';
 
 const COLORS = { bg: '#000000', fg: '#00ff00' };
 
 const BG_QUERY = '\x1b]11;?\x07';
 const FG_QUERY = '\x1b]10;?\x07';
+
+describe('isTerminalQueryResponse', () => {
+  it.each([
+    '\x1b[?1;2c', '\x1b[>0;276;0c', '\x1b[12;40R', '\x1b[0n', '\x1b[I', '\x1b[O',
+    '\x1b]10;rgb:0000/ffff/0000\x1b\\', '\x1b]11;rgb:0000/0000/0000\x07',
+    '\x1b[?1;2c\x1b[>0;276;0c',
+  ])('recognizes a complete terminal negotiation response %j', (data) => {
+    // Given
+    const response = data;
+    // When
+    const recognized = isTerminalQueryResponse(response);
+    // Then
+    expect(recognized).toBe(true);
+  });
+
+  it.each(['', 'user input', '\r', '\x1b[A', '\x1b[<0;1;2M', 'text\x1b[?1;2c',
+    '\x1b[?1;2ctext', '\x1b[200~\x1b[?1;2c\x1b[201~', '\x1b]11;?\x07'])('does not classify human input as a response %j', (data) => {
+    // Given
+    const input = data;
+    // When
+    const recognized = isTerminalQueryResponse(input);
+    // Then
+    expect(recognized).toBe(false);
+  });
+});
 
 describe('toOscColor', () => {
   it('expands #rrggbb to the 16-bit rgb: form terminals reply with', () => {

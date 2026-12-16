@@ -228,7 +228,7 @@ Three lists: `CREATED`, `REVIEWING` and `OTHER`. The first two are searched acro
 - Refreshed by the auto-refresh loop below, and on demand. One in-flight guard stops focus storms stacking requests.
 - **Section headers are a flex row, not a button**: a toggle button plus an optional action slot (every section's `hide drafts` checkbox, and `OTHER`'s `+ TRACK PR`). A button cannot contain a button, and the action must work whether the section is open or collapsed. Collapse state is held by the pane, memory-only, so adding a PR can expand `OTHER`. The header is the shared `CollapsibleSection` component (`collapsible-section__*`), also used by the TODO list; each action takes `collapsible-section__action`.
 - **`hide drafts`** is per section and persists to `dad-git-hide-drafts` as `{ created, reviewing, other }` booleans, read through `parseHideDrafts` (anything but `true` is off). It filters locally — never refetches — and hides exactly the rows badged `DRAFT` (`isOpenDraft`: open *and* draft), so a closed draft in `OTHER` stays visible, as do `OTHER` entries with no fetched row. Header counts and the toolbar summary count visible rows only, and a `N drafts hidden` line (`pull-request-list__hidden`) closes the section, replacing `nothing here` when every row is a draft. The checkbox uses the shared `.checkbox-toggle` from `pipboy.css`, as do the Track PR dialog's filters.
-- **Right-click a row → `Copy link to GitHub`** (`PrContextMenu`, shared with the viewer title and the session tags, which add items through `extraItems`). Each `Row` owns its menu state and renders the menu as a sibling of the row button, which cannot contain it. The minimal `OTHER` rows (not loaded yet, or unavailable) have no `url` and so no menu.
+- **Right-click a loaded row → `Copy link to GitHub`, `Notify agent…`, or `Link to session…`** (`PrContextMenu`, shared with the viewer title and the session tags, which add items through `extraItems`). GIT8's session actions carry the clicked PR's snapshot, not the viewer's current selection. Each `Row` owns its menu state and renders the menu as a sibling of the row button, which cannot contain it. The minimal `OTHER` rows (not loaded yet, or unavailable) still have no menu.
 - **Selecting a row goes through `useOpenPullRequest`**, the same guard the session tags use: `selectIntent` decides, and `PrSwitchConfirm` asks before leaving a review in progress.
 
 ### OTHER section and the Track Pull Request dialog (GIT4)
@@ -254,7 +254,7 @@ Three lists: `CREATED`, `REVIEWING` and `OTHER`. The first two are searched acro
 - **Rows** are one line: `BranchPair` (capped at 40%), `#n title` (ellipsises), `DRAFT`/`CLOSED`/`MERGED`/`ADDED` chips, then `<author> DD-MM-YYYY HH:mm` (`absoluteTime`). The data comes from the dialog's lightweight query, which carries no badges.
 - **Picking a PR** closes the dialog, then `addOther(candidate)` (an upsert: refreshes a renamed repository's identity, clears an unavailable mark, never duplicates), then expands `OTHER`, then routes through the pane's `handleSelect`. The pending-review confirmation therefore gates only the viewer switch; the PR is added regardless. The new row starts provisional (`candidateToListItem`: `mergeable: UNKNOWN`, no checks, no reviewers) and is completed by `syncListRow` when the viewer loads it. `syncListRow` covers `OTHER` and mirrors `state` too.
 - **Layering.** The dialog lives inside the PR list panel's DOM, so its `.dialog-overlay` is raised into the **top layer** with `useTopLayer(ref, { anchorToParent: false })`. Every panel is its own stacking context, so a sibling panel would otherwise paint over it. `.dialog-overlay[popover]` in `pipboy.css` undoes the UA popover defaults. The repository `Dropdown` opens later and so stacks above it.
-- **Focus.** The dialog carries `data-focus-trap`. The Workspace Tab handler returns early for focus inside such an element (beside its `.dropdown` skip, and for `Ctrl+Tab` too), and the dialog runs its own Tab wrap. Focus moves to the repository trigger on open and back to `+ TRACK PR` on close. ESC, `CANCEL` and the backdrop all close it.
+- **Focus.** The dialog carries `data-focus-trap`. The Workspace Tab handler returns early for focus inside such an element (beside its `.dropdown` skip, and for `Ctrl+Tab` too). GIT8 extracted its Tab wrap and opener restoration into `useDialogFocus`, also used by the session picker and `ConfirmDialog`; hidden openers do not reclaim focus. Focus moves to the repository trigger on open and back to `+ TRACK PR` on close. ESC, `CANCEL` and the backdrop all close it. The two pickers share `.picker-dialog__*` styles in `pipboy.css`.
 - **Link mode (GIT7).** With its `link` prop the same dialog links a PR to a session instead: it marks `LINKED` rather than `ADDED`, keeps its repository choice local, starts with drafts shown and lists the session's branches first. See *Session pull requests (GIT7)*.
 
 ### PR Viewer panel
@@ -401,7 +401,7 @@ On startup, a full-viewport splash screen displays a DAD joke:
 **Files:** `SplashScreen.tsx` + `SplashScreen.css`, IPC channels `settings:isFirstLaunch` / `settings:markFirstLaunchComplete`.
 
 ### Multi-session management
-- Run OpenCode and Copilot CLI sessions simultaneously. The shared dropdown left of **+ NEW SESSION**, headed **AGENT HARNESS**, selects the harness for every creation path, including workspace selection and Ctrl+N/Tab/Enter. It defaults to OpenCode each app launch and remembers the selection during that run.
+- Run OpenCode and Copilot CLI sessions simultaneously. The shared `SessionAgentPicker`, headed **AGENT HARNESS**, selects the harness for every creation path, including workspace selection, Ctrl+N/Tab/Enter and the PR session picker (GIT8). Its choice lives in `sessionStore.newSessionAgent`, defaults to OpenCode each app launch and is remembered in memory only. Shared create/unarchive/revive actions also live in `sessionStore`; handoffs can use non-activating lifecycle calls to avoid stealing selection after cancellation.
 - Harness identity is immutable per session and shown on active and archived rows. Existing sessions remain Copilot: the migration adds `agent TEXT NOT NULL DEFAULT 'copilot'`, while new inserts explicitly default to OpenCode. OpenCode's actual conversation ID is stored separately in `agent_session_id`; it is never inferred from the most recent conversation in a directory.
 - New OpenCode sessions appear immediately while their runtime boots in the background. Panel attachment waits for the shared bootstrap; failures are logged and mark the row dead for retry.
 - Until its tmux client is attached, a terminal panel covers the xterm with a spinner naming what it is waiting for. The main process reports OpenCode bootstrap progress on `session:startupPhase` (`server` → `migrate-history` (first start after the OpenCode 2 upgrade only) → `create-conversation` / `load-conversation` → `tui`, then `null` when ready or failed), held per session in `sessionStore.startupPhases`; with no phase known the overlay reads `ATTACHING TERMINAL`. It fades in only after 250 ms, so an attach that completes almost at once (Copilot, an already-running runtime) never flashes it.
@@ -412,7 +412,7 @@ On startup, a full-viewport splash screen displays a DAD joke:
 - Restore an archived session to bring it back to the active list and reattach to the running tmux session.
 - Permanently destroy a session from the archived list with confirmation (kills the tmux session).
 - Revive a dead session without losing its scrollback.
-- Pull requests a session produced are shown as tags beside it, suggested from the branches it worked on (see *Session pull requests (GIT7)*).
+- Pull requests a session produced are shown as tags beside it, suggested from the branches it worked on (see *Session pull requests (GIT7)*). GIT8 adds reverse links in PR Viewer and unsent-reference handoff from PULL! to an agent session (see *PR-to-agent handoff and session backlinks*).
 
 ### Customizable dashboard
 The main workspace is a **24×24 virtual grid** of draggable, resizable panels. Multiple instances of the same panel type can exist simultaneously (e.g. two terminal panels showing different sessions). The grid system is custom-built with React + pointer events (no third-party windowing library), adapted from the pattern in `src/renderer/dashboard/`.
@@ -603,7 +603,7 @@ States are shown as coloured indicator pills in the session sidebar.
 
 **Detection patterns** (defined in `src/main/statePoller.ts`, `detectStateFromPane()`):
 
-Every copilot CLI state is identified by the **hint bar it draws in the bottom rows of the pane**. Matching is therefore restricted to the last `CHROME_LINES` (5) rows — copilot quotes these same strings verbatim in its output and thinking text, so scanning further up produces false positives. `suspended` is the exception: it draws no hint bar, so it is matched against a wider 12-line tail.
+Copilot state detection uses recognized markers in the **hint bar it draws in the bottom rows of the pane**. Matching is restricted to the last `CHROME_LINES` (5) rows — copilot quotes these same strings verbatim in its output and thinking text, so scanning further up produces false positives. `suspended` is the exception: it draws no hint bar, so it is matched against a wider 12-line tail. An unrecognized footer preserves the previous state; it is not proof of idle.
 
 | Pattern in chrome region | Transition |
 |---|---|
@@ -616,7 +616,7 @@ Every copilot CLI state is identified by the **hint bar it draws in the bottom r
 
 Order matters: `awaiting` is checked first because a modal hides the working/prompt footer, but the reverse is not guaranteed — a visible dialog must always win.
 
-`/ commands` is the only idle hint present in every variant; `? help` is dropped in autopilot mode and `tab next tab` in single-tab sessions. There is deliberately **no `❯` fallback** for pre-1.0.82 CLI builds: the current UI draws `❯` in front of the selected option of a modal, so matching it reported awaiting sessions as idle.
+The detector relies on `/ commands` for idle: `? help` is dropped in autopilot mode and `tab next tab` in single-tab sessions. Copilot 1.0.127 can also replace `/ commands` with file/issue hints when the draft is non-empty, leaving the state unknown. GIT8 therefore never enables automatic Copilot insertion based on this detector. There is deliberately **no `❯` fallback** for pre-1.0.82 CLI builds: the current UI draws `❯` in front of the selected option of a modal, so matching it reported awaiting sessions as idle.
 
 **Key design decisions:**
 - Only **active** sessions are polled. `getPollableSessions()` filters `dead = 0 AND archived = 0`, so archived sessions cost no `capture-pane` subprocess and are never marked dead.
@@ -685,7 +685,7 @@ The Sessions panel shows the pull requests a session produced as tags to the rig
 - **Chip interactions inside the session row:**
   - The chip is a `<button>` with `tabIndex={-1}`: a press never starts a session drag, and Tab still cycles sessions.
   - `click`, `dblclick` and `contextmenu` stop propagation, so the row never selects the session, spawns panels or opens its own menu.
-  - The tag's right-click menu is the shared `PrContextMenu` (`Copy link to GitHub`, plus `Unlink` on linked tags through its `extraItems`). `SessionList` renders it **outside** the `<li>`, because React events bubble through the component tree even from the top layer.
+  - The tag's right-click menu is the shared `PrContextMenu` (`Copy link to GitHub`, plus `Paste into agent prompt` and `Unlink` on confirmed links through its `extraItems`). `SessionList` renders it **outside** the `<li>`, because React events bubble through the component tree even from the top layer. Suggestions must be confirmed before gaining the paste action.
 
 **Opening a PR from a tag:**
 - **Switching tab:** `showPanel('pr-viewer', 'tab-pull-request')` makes the viewer visible and brings it to front, then `setActiveTab('tab-pull-request')`. `togglePanelVisible` would hide an already-visible viewer.
@@ -701,6 +701,43 @@ The Sessions panel shows the pull requests a session produced as tags to the rig
 - The panel root is focused before the dialog opens, so closing it restores focus inside the panel. The context-menu item it would otherwise return to has unmounted, which would leave focus on `<body>` and disable Tab navigation.
 
 **IPC channels:** `sessionPrs:list`, `sessionPrs:lookup`, `sessionPrs:link`, `sessionPrs:confirm`, `sessionPrs:dismiss` (also used to unlink), `sessionPrs:branches`, and the push `sessionPrs:changed`. They are registered in `ipc/sessionPrs.ts`, which validates every argument (`parseLinkCandidate`), bound in `preload.ts` and typed in `IpcApi`.
+
+### PR-to-agent handoff and session backlinks (GIT8)
+Extends GIT7's existing many-to-many relationship in both directions. No new table, persisted handoff queue, panel type or tool tab.
+
+**Entry points:**
+- A loaded PR row or the viewer title offers `Link to session…` and `Notify agent…`. Link-only stays in PULL! and never inserts text; notify links, switches to AGENT SMITH, selects the destination and reveals/focuses its agent terminal. Neither changes the selected PR, adds it to OTHER, nor discards review/comment drafts.
+- PR Viewer shows a compact SESSIONS row for confirmed links, using `sessionPrStore.byPr` (session ids only) and a granular current-session selector per `PrSessionLink`. Suggestions are excluded; rename/state/archive/destroy changes do not need a GitHub refresh. Clicking a backlink navigates only, without pasting.
+- A confirmed session PR chip's `Paste into agent prompt` fixes the destination and directly requests an explicit paste, without another session picker.
+
+**Picker (`PrSessionDialog`).** App owns its lifetime, independently of the source menu. Sessions appear once: linked first, then other sessions in matching workspaces, then all others, retaining user order inside groups. Search is case-insensitive, all-terms-required across name, harness, workspace key, repository and directory. Archived/dead sessions are visible and can be linked without starting them.
+- New sessions use normal `Session N` names and the shared harness choice. Exactly one workspace matching `TRACK_PR_OWNER` plus repository name is preselected (case-insensitive); no match, a different owner, or duplicate matches require an explicit choice. Never silently fall back to the topmost workspace or a default directory.
+- Link-only creation uses `activate: false`, so it does not change the hidden active session. Creation success followed by link failure retains the created id for `Retry link` rather than creating another session or destroying it.
+- `sessionPrs:link` now accepts minimal `SessionPrLinkInput`; existing Track PR candidates remain compatible. PR list rows carry `createdAt` through the existing badge query and viewer sync so linking requires no extra GitHub fetch or fabricated timestamp. `SessionPrTracker.link` rechecks session existence immediately before its existing upsert. `formatRef` is shared from the pure `githubPrLists.ts` module.
+
+**Insertion policy.** Text is exactly `owner/repo#123` plus a trailing space, delivered as one bracketed paste. It never includes Enter, an instruction, a prompt-clearing/editing shortcut, or a clipboard change. There is no checkout, model prompt/send/queue API call, automatic interruption or permission approval.
+
+| Destination state / action | OpenCode | Copilot CLI |
+|---|---|---|
+| Notify at a freshly verified idle normal prompt | Automatically prepare the unsent draft | Stage for explicit paste only |
+| Notify while running, or unknown readiness | Stage; do not paste automatically when it later becomes idle | Always stage |
+| Explicit paste while running | Manual override into the verified normal prompt, still unsent | Same manual override; unknown execution state alone also does not block explicit paste |
+| Awaiting a question/form/permission response | Block both insertion intents | Block recognized awaiting state and unsafe input destinations |
+| Suspended/dead/archived/startup/copy mode/another field | No force-paste; resume/restore/revive stays explicit | Same; never automatically resume |
+
+Archived/dead navigation offers `RESTORE & OPEN` / `REVIVE & OPEN` through `ConfirmDialog`. Copilot references remain staged after startup/restore/revive and require a new explicit gesture. A normal explicit paste into an already-live session may finish its immediate attachment and repaint before inserting.
+
+**Transient orchestration (`agentHandoffStore`).** Holds the picker, errors, per-session ordered/de-duplicated staged references, non-live confirmations and exact-target focus/paste requests in memory only. Staged entries survive tab/session changes, not app restart or destruction. `AgentHandoffNotice` offers paste/dismiss; an automatically preparing entry is hidden until it falls back to staging, so its own banner cannot resize the prompt it is checking.
+- Reveal composes existing layout actions: synchronously switch default panels, activate AGENT SMITH, prefer a session-linked terminal over the default one, spawn only a terminal if none exists, show it and bring it forward. Do not select the first terminal by type, broadcast input, or spawn Shell/Jira/Notes.
+- A request is tied to panel id, session id, `attachGen` and request id. `TerminalPanelInstance` acknowledges the matching attachment before focusing/preparing. A fresh attachment or direct manual gesture has a bounded 2 s input-settling window; newly started/restored/revived OpenCode notify can wait up to 30 s. Every attempt rechecks actual readiness. Known busy state stops automatic notify; known awaiting-input state stops either intent. There is no background busy-to-idle paste queue.
+- Real keyboard/pointer/paste/composition events, navigation away, session changes, attachment changes and destruction cancel stale attempts. Reuse `suppressClicksFor(500)` on cross-tab pointer navigation so a double-click cannot hit a control under the old surface. Dialog focus restoration must not reclaim focus after successful navigation.
+
+**Guarded main-process delivery (`SessionManager`, `agentPromptPolicy`, `tmux.inspectAgentPrompt`).** The renderer calls `pty:preparePrPaste`, then commits its matching one-use token through `pty:pastePrReference`. Handler, preload and `IpcApi` stay in sync; the main process validates the actual immutable harness and request intent itself. Automatic Copilot preparation/commit is always refused.
+- OpenCode reads fresh execution/permission/form/job state, then captures the current agent pane plus cursor/mode metadata. Automatic intent requires idle; explicit intent may also accept running. Unknown OpenCode execution state stays blocked. Explicit Copilot may accept unknown execution state, but still needs a positively identified normal prompt. A question/form/permission state takes precedence over a stale running indicator.
+- Input recognition checks live expected agent, alternate screen, active pane/window, cursor location and the normal input structure, not quoted prompt text or an arbitrary `>` marker. Menus, searches, copy mode, shells and other fields are not override targets. There is no assumed OpenCode draft-edit HTTP route: the documented message-submission endpoint would violate the unsent requirement.
+- Before token readiness, redraws/resizes dirty the snapshot for bounded fresh checks; they do not impersonate an attachment switch. `termColors.isTerminalQueryResponse` recognizes strict terminal-negotiation replies rather than treating device/colour/cursor/status/focus responses as typing. Actual input still cancels. Once ready, output/resize changes invalidate the token. Tokens expire after 2 s and are consumed before the synchronous exact-attachment PTY write.
+- Only a definitely blocked, non-writing attempt can be revalidated within its bounded active window. An uncertain write is never retried automatically: leave the reference staged with a check-the-draft warning. PTY acknowledgement means the write was accepted, not an atomic end-to-end TUI draft receipt; fresh checks reduce, but cannot eliminate, the observation-to-input race.
+- Inspection runs on demand, never as new subprocess work on each state-poll tick. Main-process preparations and renderer requests are cleaned up/invalidated on lifecycle changes; staged state is removed on destruction. `PtySession` remains a thin transport wrapper, with `write` reporting whether an attached PTY accepted the write.
 
 ### Jira issue overview
 The Jira pane is a dashboard panel (`jira`) that displays issue details for a session. Multiple Jira panel instances can exist per session (unique among panel types — terminals and shells are limited to one linked panel per session), each linked to a specific session or following the active session (Default mode). Each Jira panel maintains its own issue state independently.

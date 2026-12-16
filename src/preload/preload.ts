@@ -58,6 +58,8 @@ const api: IpcApi = {
   ptyAttach: (sessionId, panelInstanceId, cols, rows) =>
     ipcRenderer.invoke('pty:attach', sessionId, panelInstanceId, cols, rows),
   ptyDetach: (panelInstanceId) => ipcRenderer.invoke('pty:detach', panelInstanceId),
+  ptyPreparePrPaste: (request) => ipcRenderer.invoke('pty:preparePrPaste', request),
+  ptyPastePrReference: (request, token) => ipcRenderer.invoke('pty:pastePrReference', request, token),
   ptyWritePanel: (panelInstanceId, data) => ipcRenderer.send('pty:writePanel', panelInstanceId, data),
   ptyResizePanel: (panelInstanceId, cols, rows) =>
     ipcRenderer.invoke('pty:resizePanel', panelInstanceId, cols, rows),

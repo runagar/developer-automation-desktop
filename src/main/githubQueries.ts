@@ -49,6 +49,7 @@ const PR_BADGE_FIELDS = `
   mergeable
   mergeStateStatus
   reviewDecision
+  createdAt
   updatedAt
   baseRefName
   headRefName

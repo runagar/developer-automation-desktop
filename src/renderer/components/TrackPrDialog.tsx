@@ -4,6 +4,7 @@ import { TRACK_PR_OWNER, orderCandidates, preferBranches } from '../../main/gith
 import { useGitHubStore, pickWorkspace } from '../stores/githubStore';
 import { useWorkspaceStore } from '../stores/workspaceStore';
 import { useEscape } from '../hooks/useEscape';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useTopLayer } from './dropdown';
 import WorkspacePicker from './WorkspacePicker';
 import BranchPair from './BranchPair';
@@ -20,8 +21,6 @@ interface Load {
 }
 
 const IDLE: Load = { repo: null, loading: false, result: null, error: null };
-
-const FOCUSABLE = 'button:not([disabled]), input:not([disabled]), [tabindex="0"]';
 
 export interface TrackPrLinkMode {
   workspaceKey: string | null;
@@ -43,13 +42,13 @@ interface RowProps {
 
 function CandidateRow({ candidate, marker, onPick }: RowProps): React.ReactElement {
   return (
-    <button className="track-pr-dialog__row" title={candidate.title} onClick={() => onPick(candidate)}>
+    <button className="picker-dialog__row" title={candidate.title} onClick={() => onPick(candidate)}>
       <BranchPair
         head={candidate.headRefName}
         base={candidate.baseRefName}
         className="track-pr-dialog__branches"
       />
-      <span className="track-pr-dialog__title">#{candidate.number} {candidate.title}</span>
+      <span className="picker-dialog__name">#{candidate.number} {candidate.title}</span>
       {candidate.state === 'OPEN' && candidate.isDraft && (
         <span className="state-chip state-chip--neutral">DRAFT</span>
       )}
@@ -57,7 +56,7 @@ function CandidateRow({ candidate, marker, onPick }: RowProps): React.ReactEleme
         <span className="state-chip state-chip--neutral">{candidate.state}</span>
       )}
       {marker && <span className="state-chip state-chip--neutral">{marker}</span>}
-      <span className="track-pr-dialog__meta">
+      <span className="picker-dialog__meta">
         {candidate.author ?? 'ghost'} {absoluteTime(candidate.createdAt)}
       </span>
     </button>
@@ -82,41 +81,10 @@ export default function TrackPrDialog({ onClose, onPick, link }: Props): React.R
 
   const overlayRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
-  const openerRef = useRef<Element | null>(document.activeElement);
 
   useTopLayer(overlayRef, { anchorToParent: false });
   useEscape(true, onClose);
-
-  useEffect(() => {
-    const opener = openerRef.current;
-    return () => {
-      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-    };
-  }, []);
-
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent): void {
-      if (e.key !== 'Tab') return;
-      const dialog = dialogRef.current;
-      if (!dialog) return;
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.ctrlKey || e.altKey || e.metaKey) return;
-
-      const focusables = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE))
-        .filter((node) => node.getClientRects().length > 0);
-      if (focusables.length === 0) return;
-
-      const idx = focusables.indexOf(document.activeElement as HTMLElement);
-      const next = idx === -1
-        ? (e.shiftKey ? focusables[focusables.length - 1] : focusables[0])
-        : focusables[(idx + (e.shiftKey ? -1 : 1) + focusables.length) % focusables.length];
-      next.focus();
-    }
-
-    document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
-  }, []);
+  useDialogFocus(dialogRef);
 
   const load = useCallback(async (target: string, which: Which) => {
     const generation = ++generations.current[which];
@@ -181,16 +149,16 @@ export default function TrackPrDialog({ onClose, onPick, link }: Props): React.R
     >
       <div
         ref={dialogRef}
-        className="track-pr-dialog"
+        className="picker-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={link ? 'Link pull request' : 'Track pull request'}
         data-focus-trap=""
       >
-        <div className="track-pr-dialog__title-bar">{title}</div>
+        <div className="picker-dialog__title-bar">{title}</div>
 
-        <div className="track-pr-dialog__controls">
-          <span className="track-pr-dialog__label">REPOSITORY</span>
+        <div className="picker-dialog__controls">
+          <span className="picker-dialog__label">REPOSITORY</span>
           <WorkspacePicker groups={groups} selected={workspace} onSelect={selectWorkspace} autoFocus />
           <label className="checkbox-toggle">
             <input type="checkbox" checked={showDrafts} onChange={(e) => setShowDrafts(e.target.checked)} />
@@ -209,18 +177,18 @@ export default function TrackPrDialog({ onClose, onPick, link }: Props): React.R
           </div>
         )}
 
-        <div className="track-pr-dialog__list">
-          {!workspace && <div className="track-pr-dialog__notice">No workspaces registered</div>}
-          {open.loading && <div className="track-pr-dialog__notice track-pr-dialog__notice--loading">LOADING…</div>}
+        <div className="picker-dialog__list">
+          {!workspace && <div className="picker-dialog__notice">No workspaces registered</div>}
+          {open.loading && <div className="picker-dialog__notice picker-dialog__notice--loading">LOADING…</div>}
           {notFound && (
-            <div className="track-pr-dialog__notice track-pr-dialog__notice--warn">
+            <div className="picker-dialog__notice picker-dialog__notice--warn">
               Not a {TRACK_PR_OWNER} GitHub repository
             </div>
           )}
           {openFound && (
             <>
               {candidates.length === 0 && !closed.loading && (
-                <div className="track-pr-dialog__notice">nothing here</div>
+                <div className="picker-dialog__notice">nothing here</div>
               )}
               {candidates.map((candidate) => (
                 <CandidateRow
@@ -231,10 +199,10 @@ export default function TrackPrDialog({ onClose, onPick, link }: Props): React.R
                 />
               ))}
               {showClosed && closed.loading && (
-                <div className="track-pr-dialog__notice track-pr-dialog__notice--loading">LOADING…</div>
+                <div className="picker-dialog__notice picker-dialog__notice--loading">LOADING…</div>
               )}
               {openFound.truncated && (
-                <div className="track-pr-dialog__notice track-pr-dialog__notice--warn">
+                <div className="picker-dialog__notice picker-dialog__notice--warn">
                   Only the newest open pull requests are shown
                 </div>
               )}
@@ -242,7 +210,7 @@ export default function TrackPrDialog({ onClose, onPick, link }: Props): React.R
           )}
         </div>
 
-        <div className="track-pr-dialog__buttons">
+        <div className="picker-dialog__buttons">
           <button className="btn btn--micro" onClick={onClose}>CANCEL</button>
         </div>
       </div>

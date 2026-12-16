@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import { useEscape } from '../hooks/useEscape';
+import { useDialogFocus } from '../hooks/useDialogFocus';
 import { useTopLayer } from './dropdown';
 import './ConfirmDialog.css';
 
@@ -21,6 +22,8 @@ export default function ConfirmDialog({
   onCancel,
 }: Props): React.ReactElement {
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialogRef);
 
   // Focus the safe (cancel) button by default so Enter/Space don't accidentally confirm.
   useEffect(() => {
@@ -40,7 +43,9 @@ export default function ConfirmDialog({
   return (
     <div ref={overlayRef} className="dialog-overlay" onClick={onCancel}>
       <div
+        ref={dialogRef}
         className="confirm-dialog"
+        data-focus-trap=""
         role="alertdialog"
         aria-modal="true"
         aria-labelledby="confirm-msg"

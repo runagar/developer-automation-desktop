@@ -106,7 +106,7 @@ interface RowProps {
 const Row = React.memo(function Row({ item, active, onSelect, onRemove }: RowProps): React.ReactElement {
   const [menuAt, setMenuAt] = useState<MenuPosition | null>(null);
   const menu = menuAt && (
-    <PrContextMenu {...menuAt} url={item.url} onClose={() => setMenuAt(null)} />
+    <PrContextMenu {...menuAt} url={item.url} pr={item} onClose={() => setMenuAt(null)} />
   );
 
   const row = (

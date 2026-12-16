@@ -1,0 +1,24 @@
+{
+  "opencode": {
+    "content": "\n  ┃\n  ┃  DAD draft before\n  ┃\n  ┃  Build · Big Pickle OpenCode\n  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n  ~/project:main    shift+tab agents  ctrl+p commands\n",
+    "cursorX": 22,
+    "cursorY": 2,
+    "cursorVisible": true,
+    "inMode": false,
+    "alternate": true,
+    "active": true,
+    "dead": false,
+    "command": "opencode"
+  },
+  "copilot": {
+    "content": "\n╻▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄\n┃ DAD draft before\n╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀\n Interactive · Manual Approval · @ files/sessions · # issues\n",
+    "cursorX": 19,
+    "cursorY": 2,
+    "cursorVisible": true,
+    "inMode": false,
+    "alternate": true,
+    "active": true,
+    "dead": false,
+    "command": "node"
+  }
+}

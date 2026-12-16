@@ -56,6 +56,7 @@ interface BadgeNode {
   mergeStateStatus?: string;
   reviewDecision?: string | null;
   updatedAt?: string;
+  createdAt?: string;
   baseRefName?: string;
   headRefName?: string;
   repository?: { nameWithOwner?: string; owner?: { login?: string }; name?: string };
@@ -214,6 +215,7 @@ function toListItem(node: BadgeNode): PrListItem | null {
     mergeable: toMergeableState(node.mergeable),
     mergeState: toMergeState(node.mergeStateStatus),
     checks: toCheckState(node.commits?.nodes?.[0]?.commit?.statusCheckRollup?.state),
+    createdAt: node.createdAt ?? '',
     updatedAt: node.updatedAt ?? '',
     reviewers: buildReviewers(node.reviewRequests?.nodes, node.latestReviews?.nodes),
   };

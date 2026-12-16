@@ -1,4 +1,4 @@
-import { PrCandidate, PrRef, PrState, SessionState } from './types';
+import { SessionPrLinkInput, PrRef, PrState, SessionState } from './types';
 import { REPO_NAME, TRACK_PR_OWNER, toPrState } from './githubPrLists';
 import { SESSION_PR_FIELDS } from './githubQueries';
 
@@ -86,14 +86,16 @@ export function targetKey(target: BranchTarget): string {
   return `${target.repo}\u0000${target.branch}`;
 }
 
-export function parseLinkCandidate(value: unknown): PrCandidate | null {
-  const raw = value as Partial<Record<keyof PrCandidate, unknown>> | null;
+export function parseLinkCandidate(value: unknown): SessionPrLinkInput | null {
+  const raw = value as Partial<Record<keyof SessionPrLinkInput, unknown>> | null;
   if (!raw || typeof raw !== 'object') return null;
   if (typeof raw.id !== 'string' || raw.id === '') return null;
-  if (typeof raw.number !== 'number' || !Number.isInteger(raw.number) || raw.number <= 0) return null;
+  if (typeof raw.number !== 'number' || !Number.isSafeInteger(raw.number) || raw.number <= 0) return null;
   if (typeof raw.owner !== 'string' || !REPO_NAME.test(raw.owner)) return null;
   if (typeof raw.repo !== 'string' || !REPO_NAME.test(raw.repo)) return null;
-  if (typeof raw.title !== 'string' || typeof raw.createdAt !== 'string' || typeof raw.isDraft !== 'boolean') {
+  if (typeof raw.title !== 'string' || typeof raw.createdAt !== 'string' ||
+      !Number.isFinite(Date.parse(raw.createdAt)) || typeof raw.isDraft !== 'boolean' ||
+      !['OPEN', 'CLOSED', 'MERGED'].includes(String(raw.state))) {
     return null;
   }
   return {
@@ -102,19 +104,13 @@ export function parseLinkCandidate(value: unknown): PrCandidate | null {
     title: raw.title,
     owner: raw.owner,
     repo: raw.repo,
-    nameWithOwner: `${raw.owner}/${raw.repo}`,
-    headRefName: typeof raw.headRefName === 'string' ? raw.headRefName : '',
-    baseRefName: typeof raw.baseRefName === 'string' ? raw.baseRefName : '',
     isDraft: raw.isDraft,
     state: toPrState(typeof raw.state === 'string' ? raw.state : null),
-    author: typeof raw.author === 'string' ? raw.author : null,
     createdAt: raw.createdAt,
-    closedAt: typeof raw.closedAt === 'string' ? raw.closedAt : null,
-    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
   };
 }
 
-export function candidateToSnapshot(candidate: PrCandidate): PrSnapshot {
+export function candidateToSnapshot(candidate: SessionPrLinkInput): PrSnapshot {
   return {
     prId: candidate.id,
     owner: candidate.owner,

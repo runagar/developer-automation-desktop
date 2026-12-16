@@ -1,0 +1,15 @@
+.session-agent-picker {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+}
+.session-agent-picker__trigger {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.7rem;
+}
+.session-agent-picker__label { display: grid; }
+.session-agent-picker__option { grid-area: 1 / 1; text-align: right; }
+.session-agent-picker__option--sizer { visibility: hidden; }
+.dropdown.session-agent-picker__menu { left: anchor(left); right: auto; }

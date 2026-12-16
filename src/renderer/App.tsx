@@ -19,6 +19,9 @@ import PanelMenu from './components/PanelMenu';
 import ToolTabBar from './components/ToolTabBar';
 import SplashScreen from './components/SplashScreen';
 import TodoLayer from './components/TodoLayer';
+import PrSessionDialog from './components/PrSessionDialog';
+import ConfirmDialog from './components/ConfirmDialog';
+import { registerAgentHandoffListeners, useAgentHandoffStore } from './stores/agentHandoffStore';
 import JiraSettingsDialog from './components/JiraSettingsDialog';
 import NotesSettingsDialog from './components/NotesSettingsDialog';
 import ManageWorkspacesDialog from './components/ManageWorkspacesDialog';
@@ -53,6 +56,10 @@ export default function App(): React.ReactElement {
   const setActiveSessionId = useSessionStore((s) => s.setActiveSessionId);
   const workspaceGroups = useWorkspaceStore((s) => s.groups);
   const activeTab = useLayoutStore((s) => s.activeTab);
+  const handoffPicker = useAgentHandoffStore((state) => state.picker);
+  const handoffOpen = useAgentHandoffStore((state) => state.pendingOpen);
+  const handoffError = useAgentHandoffStore((state) => state.openError);
+  const handoffSession = sessions.find((session) => session.id === handoffOpen?.sessionId);
   // A tab mounts the first time it is activated and is never unmounted after,
   // so its panels keep their PTYs and xterm buffers across tab switches. Only
   // ever added to — removing an entry would tear the tab's panels down.
@@ -127,6 +134,7 @@ export default function App(): React.ReactElement {
   }, []);
 
   useEffect(() => registerSessionPrListeners(), []);
+  useEffect(() => registerAgentHandoffListeners(), []);
 
   useEffect(() => {
     let cancelled = false;
@@ -204,15 +212,7 @@ export default function App(): React.ReactElement {
 
   const handleCreateSession = useCallback(
     async (options: CreateSessionOptions) => {
-      const store = useSessionStore.getState();
-      try {
-        const session = await window.dad.createSession(options);
-        store.addSession(session);
-        store.setActiveSessionId(session.id);
-      } catch (error) {
-        store.setSessions(await window.dad.getSessions());
-        throw error;
-      }
+      await useSessionStore.getState().createSession(options);
     },
     []
   );
@@ -223,6 +223,7 @@ export default function App(): React.ReactElement {
     useSessionStore.getState().removeSession(id);
     useJiraStore.getState().cleanupSession(id);
     useSessionPrStore.getState().cleanupSession(id);
+    useAgentHandoffStore.getState().cleanupSession(id);
   }, []);
 
   const handleArchiveSession = useCallback(async (id: string) => {
@@ -231,25 +232,11 @@ export default function App(): React.ReactElement {
   }, []);
 
   const handleUnarchiveSession = useCallback(async (id: string) => {
-    const store = useSessionStore.getState();
-
-    // Await tmux (re)creation *before* un-archiving in the store. A cold
-    // session has no tmux yet, so flipping `archived` first would let the
-    // terminal panel mount and attach to a session that does not exist.
-    await window.dad.unarchiveSession(id);
-
-    store.bumpAttachGen(id);
-    store.updateSession(id, { archived: false, dead: false, warm: false, state: 'idle' });
-    store.setActiveSessionId(id);
-    // PTY attach is handled by panel instance components when they detect the new currentSessionId
+    await useSessionStore.getState().unarchiveSession(id);
   }, []);
 
   const handleReviveSession = useCallback(async (id: string) => {
-    const store = useSessionStore.getState();
-    await window.dad.reviveSession(id);
-    store.bumpAttachGen(id);
-    store.updateSession(id, { dead: false, state: 'idle' });
-    store.setActiveSessionId(id);
+    await useSessionStore.getState().reviveSession(id);
   }, []);
 
   const handleRenameSession = useCallback(async (id: string, name: string) => {
@@ -477,6 +464,16 @@ export default function App(): React.ReactElement {
         <TodoLayer />
       </div>
       {jiraDialogOpen && <JiraSettingsDialog onClose={() => setJiraDialogOpen(false)} />}
+      {handoffPicker && <PrSessionDialog key={handoffPicker.id} />}
+      {handoffOpen && handoffSession && <ConfirmDialog
+        message={`${handoffSession.archived ? 'Restore' : 'Revive'} "${handoffSession.name}"?`}
+        detail="Open the original agent conversation. Any PR reference remains unsent."
+        confirmLabel={handoffSession.archived ? 'RESTORE & OPEN' : 'REVIVE & OPEN'}
+        onConfirm={() => void useAgentHandoffStore.getState().confirmOpen()}
+        onCancel={() => useAgentHandoffStore.getState().cancelOpen()} />}
+      {handoffError && <ConfirmDialog message="Could not open the agent session" detail={handoffError}
+        confirmLabel="DISMISS" onConfirm={() => useAgentHandoffStore.getState().clearOpenError()}
+        onCancel={() => useAgentHandoffStore.getState().clearOpenError()} />}
       {notesDialogOpen && <NotesSettingsDialog onClose={() => setNotesDialogOpen(false)} />}
       {workspacesDialogOpen && (
         <ManageWorkspacesDialog

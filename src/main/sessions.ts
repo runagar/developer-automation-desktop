@@ -3,14 +3,17 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { PtySession } from './pty';
-import { Session, SessionState, SessionAgent, CreateSessionOptions, JiraIssue } from './types';
+import { Session, SessionState, SessionAgent, CreateSessionOptions, JiraIssue, PrPasteRequest, PrPastePreparation, PrPasteResult } from './types';
 import { BrowserWindow } from 'electron';
 import {
   tmuxSessionName, hasTmuxSession, createTmuxSession,
   getSessionInfo, listSmithSessions, killTmuxSession, getPanePid, isAgentTmuxAlive,
-  isLegacyOpenCodeRuntime, snapshotTmux, TmuxSnapshot,
+  isLegacyOpenCodeRuntime, snapshotTmux, TmuxSnapshot, inspectAgentPrompt,
 } from './tmux';
-import { PollableSession, readSessionState } from './statePoller';
+import { PollableSession, readSessionState, detectStateFromPane } from './statePoller';
+import { parsePrPasteRequest, promptPasteBlocker, prPasteText } from './agentPromptPolicy';
+import { formatRef } from './githubPrLists';
+import { isTerminalQueryResponse } from './termColors';
 import { ensureWhitelistConfig } from './whitelist';
 import { ArchivedRow, selectDemotionCandidates } from './archivePolicy';
 
@@ -31,6 +34,21 @@ interface SessionRow {
   jira_key: string | null;
   jira_data: string | null;
 }
+
+interface PrPasteToken {
+  token: string;
+  request: PrPasteRequest;
+  agent: SessionAgent;
+  pty: PtySession;
+  expiresAt: number;
+  ready: boolean;
+  revision: number;
+  resized: boolean;
+}
+
+const PR_PASTE_PREPARATION_TTL_MS = 2000;
+const PR_PASTE_SNAPSHOT_ATTEMPTS = 3;
+const PR_PASTE_SETTLE_INTERVAL_MS = 50;
 
 export class SessionManager {
   private db!: Database.Database;
@@ -54,6 +72,7 @@ export class SessionManager {
   private warmIds = new Set<string>();
   // Per-session promise queues serialising lifecycle operations.
   private locks = new Map<string, Promise<unknown>>();
+  private prPastePreparations = new Map<string, PrPasteToken>();
 
   constructor(dataDir: string) {
     this.dataDir = dataDir;
@@ -256,6 +275,7 @@ export class SessionManager {
       // Guard: only forward if we're still the active attachment for this panel.
       // Concurrent ptyAttach calls can orphan us during the async spawn window.
       if (this.ptyAttachments.get(panelInstanceId) !== ptySession) return;
+      this.invalidatePrPastes(sessionId, 'redraw');
       this.window?.webContents.send('pty:data', panelInstanceId, sessionId, data);
     });
 
@@ -299,6 +319,7 @@ export class SessionManager {
    * Detach a panel instance's PTY (keeps tmux running).
    */
   ptyDetach(panelInstanceId: string): void {
+    this.prPastePreparations.delete(panelInstanceId);
     const pty = this.ptyAttachments.get(panelInstanceId);
     if (pty) {
       pty.kill();
@@ -311,6 +332,7 @@ export class SessionManager {
    * Detach all PTY attachments for a given session.
    */
   private detachAllPtysForSession(sessionId: string): void {
+    this.invalidatePrPastes(sessionId);
     for (const [panelId, sid] of this.panelToSession) {
       if (sid === sessionId) {
         const pty = this.ptyAttachments.get(panelId);
@@ -322,11 +344,126 @@ export class SessionManager {
   }
 
   ptyWritePanel(panelInstanceId: string, data: string): void {
+    const sessionId = this.panelToSession.get(panelInstanceId);
+    if (sessionId) this.invalidatePrPastes(sessionId, isTerminalQueryResponse(data) ? 'redraw' : 'input');
     this.ptyAttachments.get(panelInstanceId)?.write(data);
   }
 
   ptyResizePanel(panelInstanceId: string, cols: number, rows: number): void {
+    const sessionId = this.panelToSession.get(panelInstanceId);
+    if (sessionId) this.invalidatePrPastes(sessionId, 'resize');
     this.ptyAttachments.get(panelInstanceId)?.resize(cols, rows);
+  }
+
+  private invalidatePrPastes(sessionId: string, change: 'input' | 'redraw' | 'resize' | 'running' = 'input'): void {
+    for (const [panelId, preparation] of this.prPastePreparations) {
+      if (preparation.request.sessionId !== sessionId) continue;
+      const recheck = change === 'redraw' || change === 'resize' ||
+        (change === 'running' && preparation.request.intent === 'explicit');
+      if (recheck && !preparation.ready) {
+        preparation.revision++;
+        if (change === 'resize') preparation.resized = true;
+      } else this.prPastePreparations.delete(panelId);
+    }
+  }
+
+  private isCurrentPrPaste(preparation: PrPasteToken): boolean {
+    const { sessionId, panelId } = preparation.request;
+    const session = this.getSession(sessionId);
+    return this.prPastePreparations.get(panelId) === preparation &&
+      this.ptyAttachments.get(panelId) === preparation.pty && this.panelToSession.get(panelId) === sessionId &&
+      !!session && !session.archived && !session.dead && session.agent === preparation.agent &&
+      !this.pendingTmuxIds.has(sessionId);
+  }
+
+  async preparePrPaste(value: unknown): Promise<PrPastePreparation> {
+    const request = parsePrPasteRequest(value);
+    if (!request) throw new Error('Invalid PR paste request');
+    const { sessionId, panelId, intent } = request;
+    this.prPastePreparations.delete(panelId);
+    const session = this.getSession(sessionId);
+    const pty = this.ptyAttachments.get(panelId);
+    if (!session || session.archived || session.dead || !pty || this.panelToSession.get(panelId) !== sessionId) {
+      return { kind: 'blocked', reason: 'The destination terminal is no longer attached to a live session.', retryable: false };
+    }
+    if (session.agent === 'copilot' && intent !== 'explicit') {
+      return { kind: 'blocked', reason: 'Copilot requires an explicit paste action.', retryable: false };
+    }
+    if (this.pendingTmuxIds.has(sessionId)) {
+      return { kind: 'blocked', reason: 'The agent is still starting.', retryable: true };
+    }
+    const preparation: PrPasteToken = {
+      token: uuidv4(), request, agent: session.agent, pty, expiresAt: Date.now() + PR_PASTE_PREPARATION_TTL_MS,
+      ready: false, revision: 0, resized: false,
+    };
+    this.prPastePreparations.set(panelId, preparation);
+    try {
+      for (let attempt = 0; attempt < PR_PASTE_SNAPSHOT_ATTEMPTS; attempt++) {
+        const openCodeState = session.agent === 'opencode' ? await readSessionState(session) : null;
+        if (!this.isCurrentPrPaste(preparation)) {
+          return { kind: 'blocked', reason: 'The terminal or its input changed during preparation. Choose Paste PR reference to try again.', retryable: false };
+        }
+        const revision = preparation.revision;
+        const snapshot = await inspectAgentPrompt(sessionId, session.agent);
+        if (!this.isCurrentPrPaste(preparation)) {
+          return { kind: 'blocked', reason: 'The terminal or its input changed during preparation. Choose Paste PR reference to try again.', retryable: false };
+        }
+        const state = session.agent === 'opencode' ? openCodeState : detectStateFromPane(snapshot.content);
+        const reason = promptPasteBlocker(session.agent, intent, state, snapshot);
+        if (reason) {
+          if (preparation.resized && (state === 'idle' || (intent === 'explicit' && state === 'running')) &&
+              attempt + 1 < PR_PASTE_SNAPSHOT_ATTEMPTS) {
+            await new Promise<void>((resolve) => setTimeout(resolve, PR_PASTE_SETTLE_INTERVAL_MS));
+            continue;
+          }
+          this.prPastePreparations.delete(panelId);
+          return { kind: 'blocked', reason, retryable: state === 'idle' || state === null };
+        }
+        if (preparation.revision !== revision) {
+          if (attempt + 1 < PR_PASTE_SNAPSHOT_ATTEMPTS) {
+            await new Promise<void>((resolve) => setTimeout(resolve, PR_PASTE_SETTLE_INTERVAL_MS));
+          }
+          continue;
+        }
+        preparation.ready = true;
+        preparation.expiresAt = Date.now() + PR_PASTE_PREPARATION_TTL_MS;
+        return { kind: 'ready', token: preparation.token };
+      }
+      this.prPastePreparations.delete(panelId);
+      return { kind: 'blocked', reason: 'The agent prompt is still redrawing. Choose Paste PR reference when it has settled.', retryable: intent === 'explicit' };
+    } catch (error) {
+      if (this.prPastePreparations.get(panelId) === preparation) this.prPastePreparations.delete(panelId);
+      console.warn('[sessions] Could not prepare PR paste', error);
+      return { kind: 'blocked', reason: 'Could not verify the agent prompt. The PR reference has not been pasted.', retryable: false };
+    }
+  }
+
+  pastePrReference(value: unknown, token: unknown): PrPasteResult {
+    const request = parsePrPasteRequest(value);
+    if (!request || typeof token !== 'string') throw new Error('Invalid PR paste request');
+    const preparation = this.prPastePreparations.get(request.panelId);
+    if (!preparation || preparation.token !== token) {
+      return { kind: 'blocked', reason: 'Paste preparation expired or the terminal changed. Try the explicit paste action again.' };
+    }
+    this.prPastePreparations.delete(request.panelId);
+    const session = this.getSession(request.sessionId);
+    if (!preparation.ready || preparation.expiresAt < Date.now() ||
+        preparation.request.sessionId !== request.sessionId || preparation.request.intent !== request.intent ||
+        formatRef(preparation.request.ref) !== formatRef(request.ref) ||
+        !session || session.archived || session.dead || this.pendingTmuxIds.has(session.id) ||
+        session.agent !== preparation.agent || (session.agent === 'copilot' && request.intent !== 'explicit') ||
+        this.panelToSession.get(request.panelId) !== session.id || this.ptyAttachments.get(request.panelId) !== preparation.pty) {
+      return { kind: 'blocked', reason: 'The destination or paste request changed. The reference has not been pasted.' };
+    }
+    this.invalidatePrPastes(session.id);
+    try {
+      return preparation.pty.write(prPasteText(request.ref))
+        ? { kind: 'pasted' }
+        : { kind: 'blocked', reason: 'The terminal detached before the reference could be pasted.' };
+    } catch (error) {
+      console.warn('[sessions] PR paste outcome is uncertain', error);
+      return { kind: 'uncertain', reason: 'The terminal write could not be confirmed. Check the draft before pasting again.' };
+    }
   }
 
   /**
@@ -393,6 +530,7 @@ export class SessionManager {
   }
 
   async reviveSession(id: string, _cols?: number, _rows?: number): Promise<void> {
+    this.invalidatePrPastes(id);
     return this.withSessionLock(id, async () => {
       const row = this.db.prepare('SELECT * FROM sessions WHERE id = ?').get(id) as any;
       if (!row) return;
@@ -437,6 +575,7 @@ export class SessionManager {
 
   /** Legacy: write to any PTY attached to the given session (used by JiraPlan). */
   ptyWrite(id: string, data: string): void {
+    this.invalidatePrPastes(id, isTerminalQueryResponse(data) ? 'redraw' : 'input');
     for (const [panelId, sid] of this.panelToSession) {
       if (sid === id) {
         this.ptyAttachments.get(panelId)?.write(data);
@@ -447,6 +586,7 @@ export class SessionManager {
 
   /** Legacy: resize any PTY attached to the given session. */
   ptyResize(id: string, cols: number, rows: number): void {
+    this.invalidatePrPastes(id, 'resize');
     for (const [panelId, sid] of this.panelToSession) {
       if (sid === id) {
         this.ptyAttachments.get(panelId)?.resize(cols, rows);
@@ -615,6 +755,7 @@ export class SessionManager {
     }
     this.ptyAttachments.clear();
     this.panelToSession.clear();
+    this.prPastePreparations.clear();
   }
 
   getPollableSessions(): PollableSession[] {
@@ -637,6 +778,7 @@ export class SessionManager {
   }
 
   handleStateChange(id: string, state: SessionState): void {
+    if (state !== 'idle') this.invalidatePrPastes(id, state === 'running' ? 'running' : 'input');
     // State changes come from the state poller, not from PTY sessions.
     // The `archived = 0` guard covers a poll cycle that was already in flight
     // when the session was archived — its stale result must not be applied.

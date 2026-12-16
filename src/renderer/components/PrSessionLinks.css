@@ -1,0 +1,2 @@
+.pr-session-links { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 4px 8px; }
+.pr-session-links__label { color: var(--c-mid); font-size: 0.62rem; letter-spacing: 0.1em; }

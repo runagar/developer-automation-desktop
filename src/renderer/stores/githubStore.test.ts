@@ -1066,6 +1066,7 @@ describe('syncListRow', () => {
     mergeable: 'UNKNOWN',
     mergeState: 'UNKNOWN',
     checks: 'PENDING',
+    createdAt: '2026-09-01T00:00:00Z',
     updatedAt: '',
     reviewers: [],
   });
@@ -1079,6 +1080,7 @@ describe('syncListRow', () => {
     mergeState: 'CLEAN',
     checks: 'SUCCESS',
     updatedAt: '2026-09-22T00:00:00Z',
+    createdAt: '2026-09-01T10:00:00Z',
     baseRefName: 'develop',
     headRefName: 'feature/new',
     reviewers: [{ name: 'ada', requestKey: 'ada', isTeam: false, isBot: false, state: 'APPROVED', requested: false }],
@@ -1099,7 +1101,7 @@ describe('syncListRow', () => {
     const item = useGitHubStore.getState().lists.created.items[0];
     expect(item).toMatchObject({
       title: 'new title', isDraft: false, mergeable: 'MERGEABLE', checks: 'SUCCESS',
-      baseRefName: 'develop', headRefName: 'feature/new',
+      baseRefName: 'develop', headRefName: 'feature/new', createdAt: '2026-09-01T10:00:00Z',
     });
     expect(item.reviewers.map((r) => r.state)).toEqual(['APPROVED']);
   });
@@ -1272,7 +1274,7 @@ function otherRow(id: string, updatedAt = '2026-09-01T00:00:00Z'): PrListItem {
     id, number: Number(id.replace(/\D/g, '')) || 1, title: `PR ${id}`, url: '', owner: 'Nykredit',
     repo: 'rs-consent', nameWithOwner: 'Nykredit/rs-consent', baseRefName: 'develop',
     headRefName: `feature/${id}`, state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE',
-    mergeState: 'CLEAN', checks: 'SUCCESS', updatedAt, reviewers: [],
+    mergeState: 'CLEAN', checks: 'SUCCESS', createdAt: '2026-09-01T00:00:00Z', updatedAt, reviewers: [],
   };
 }
 

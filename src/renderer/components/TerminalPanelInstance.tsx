@@ -6,6 +6,8 @@ import { PanelInstanceWrapper } from './PanelInstanceWrapper';
 import TerminalPane, { TerminalPaneHandle } from './TerminalPane';
 import { createOsc52Handler } from '../utils/osc52';
 import { Session } from '../../main/types';
+import { useAgentHandoffStore } from '../stores/agentHandoffStore';
+import AgentHandoffNotice from './AgentHandoffNotice';
 
 interface Props {
   instance: PanelInstance;
@@ -23,8 +25,10 @@ export default function TerminalPanelInstance({
   const attachGen = useSessionStore((s) => s.attachGen);
   const termRef = useRef<TerminalPaneHandle | null>(null);
   const attachedRef = useRef<string | null>(null);
+  const handoffAttachmentRef = useRef<number | null>(null);
   const sessionRef = useRef<Session | null>(null);
   const [attachedKey, setAttachedKey] = useState<string | null>(null);
+  const handoff = useAgentHandoffStore((state) => state.request?.panelId === instance.id ? state.request : null);
 
   // Granular selector for session (same as wrapper uses)
   const session = useSessionStore((s) =>
@@ -38,6 +42,15 @@ export default function TerminalPanelInstance({
   const gen = session ? (attachGen.get(session.id) ?? 0) : 0;
   const attachKey = `${session?.id ?? ''}:${gen}`;
   const attaching = !!session && !session.dead && !session.archived && attachedKey !== attachKey;
+
+  useEffect(() => {
+    if (!handoff || handoff.started || handoff.sessionId !== session?.id || handoff.attachGen !== gen ||
+        attachedRef.current !== session.id || attachedKey !== attachKey) return;
+    termRef.current?.focus();
+    const newAttachment = handoffAttachmentRef.current === handoff.id;
+    handoffAttachmentRef.current = null;
+    void useAgentHandoffStore.getState().terminalReady(handoff.id, newAttachment);
+  }, [handoff, session?.id, gen, attachedKey, attachKey]);
 
   const handleTerminalInput = useCallback((sessionId: string, data: string) => {
     useJiraStore.getState().handleTerminalInput(sessionId, data);
@@ -74,7 +87,12 @@ export default function TerminalPanelInstance({
           size?.rows ?? 36
         );
       } finally {
-        if (!cancelled) setAttachedKey(attachKey);
+        if (!cancelled) {
+          const request = useAgentHandoffStore.getState().request;
+          handoffAttachmentRef.current = request?.panelId === instance.id && request.sessionId === session.id && request.attachGen === gen
+            ? request.id : null;
+          setAttachedKey(attachKey);
+        }
       }
       if (cancelled) return;
       attachedRef.current = session.id;
@@ -90,6 +108,7 @@ export default function TerminalPanelInstance({
       cancelled = true;
       void window.dad.ptyDetach(instance.id);
       attachedRef.current = null;
+      handoffAttachmentRef.current = null;
     };
   }, [instance.id, attachKey]);
 
@@ -119,6 +138,8 @@ export default function TerminalPanelInstance({
       ) : null}
     >
       {(s) => (
+        <>
+        <AgentHandoffNotice sessionId={s.id} onFocusTerminal={() => termRef.current?.focus()} />
         <TerminalPane
           ref={(handle) => { termRef.current = handle; }}
           session={s}
@@ -128,6 +149,7 @@ export default function TerminalPanelInstance({
           onResume={handleResume}
           openDropdownWithKeyboardRef={openDropdownWithKeyboardRef}
         />
+        </>
       )}
     </PanelInstanceWrapper>
   );

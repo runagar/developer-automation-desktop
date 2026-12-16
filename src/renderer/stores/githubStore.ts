@@ -23,8 +23,9 @@ import {
   WorkspaceGroup,
 } from '../../main/types';
 import {
-  candidateToListItem, emptyLists, sortByUpdatedDesc, toPrState,
+  candidateToListItem, emptyLists, formatRef, sortByUpdatedDesc, toPrState,
 } from '../../main/githubPrLists';
+export { formatRef } from '../../main/githubPrLists';
 import { DiffSide, parsePatch, positionForNewLine } from '../../main/githubDiff';
 import { buildFileTree, nextFileAfter } from '../utils/fileTree';
 
@@ -93,10 +94,6 @@ export function selectIntent(selection: PrRef | null, detail: PrDetail | null, t
   if (same && detail) return 'none';
   if (detail?.summary.pendingReview && !same) return 'confirm';
   return same ? 'reload' : 'select';
-}
-
-export function formatRef(ref: PrRef): string {
-  return `${ref.owner}/${ref.repo}#${ref.number}`;
 }
 
 /** `owner/repo#number`, rejecting anything that is not exactly that. */
@@ -1042,6 +1039,7 @@ export const useGitHubStore = create<GitHubStore>((set, get) => ({
       checks: summary.checks,
       reviewers: summary.reviewers,
       updatedAt: summary.updatedAt,
+      createdAt: summary.createdAt,
       baseRefName: summary.baseRefName,
       headRefName: summary.headRefName,
       state: toPrState(summary.state),

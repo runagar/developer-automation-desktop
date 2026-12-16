@@ -234,6 +234,16 @@ describe('SessionPrTracker.requestLookup', () => {
 });
 
 describe('SessionPrTracker user actions', () => {
+  it('rejects a manual link to a session that was destroyed before the request arrived', () => {
+    // Given
+    const candidate = { id: 'PR_1', owner: 'Nykredit', repo: 'rs-consent', number: 1, title: 'Title',
+      state: 'OPEN' as const, isDraft: false, createdAt: '2026-12-01T00:00:00Z' };
+    // When
+    const link = () => tracker.link('missing', candidate);
+    // Then
+    expect(link).toThrow('Session no longer exists');
+    expect(store.stored()).toEqual([]);
+  });
   it('pushes a link, a confirmation and a dismissal', async () => {
     // Given
     await tracker.recordBranches();

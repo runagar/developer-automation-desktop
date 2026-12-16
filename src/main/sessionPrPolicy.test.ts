@@ -322,7 +322,10 @@ describe('parseLinkCandidate', () => {
     const parsed = parseLinkCandidate(candidate);
 
     // Then
-    expect(parsed).toEqual(candidate);
+    expect(parsed).toEqual({
+      id: candidate.id, number: candidate.number, title: candidate.title, owner: candidate.owner,
+      repo: candidate.repo, state: candidate.state, isDraft: candidate.isDraft, createdAt: candidate.createdAt,
+    });
   });
 
   it.each([
@@ -332,6 +335,8 @@ describe('parseLinkCandidate', () => {
     ['a repository with a space', { repo: 'a b' }],
     ['no title', { title: undefined }],
     ['no creation time', { createdAt: 1 }],
+    ['an invalid creation time', { createdAt: '' }],
+    ['an unknown state', { state: 'unknown' }],
     ['a non-boolean draft flag', { isDraft: 'yes' }],
   ])('rejects a candidate with %s', (_label, patch) => {
     // When

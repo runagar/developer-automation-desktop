@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, forwardRef, useImperativeHandle, useCallback } from 'react';
-import { Session, WorkspaceGroup, SessionAgent, CreateSessionOptions, PrCandidate, SessionPr } from '../../main/types';
+import { Session, WorkspaceGroup, CreateSessionOptions, PrCandidate, SessionPr } from '../../main/types';
 import { PanelType } from '../dashboard/layout';
 import { useSessionStore } from '../stores/sessionStore';
 import { useSessionPrStore } from '../stores/sessionPrStore';
@@ -8,12 +8,14 @@ import StateIndicator from './StateIndicator';
 import ConfirmDialog from './ConfirmDialog';
 import SessionContextMenu from './SessionContextMenu';
 import SessionPrTags from './SessionPrTags';
+import SessionAgentPicker from './SessionAgentPicker';
+import { useAgentHandoffStore } from '../stores/agentHandoffStore';
 import PrContextMenu from './PrContextMenu';
 import PrSwitchConfirm from './PrSwitchConfirm';
 import TrackPrDialog, { TrackPrLinkMode } from './TrackPrDialog';
 import { useOpenPullRequest } from '../hooks/useOpenPullRequest';
 import { suppressClicksFor } from '../utils/clickGuard';
-import { Dropdown, DropdownItem, DropdownSection, useDismiss } from './dropdown';
+import { Dropdown } from './dropdown';
 import WorkspaceMenuItems from './WorkspaceMenuItems';
 import { usePanelFocus } from '../dashboard/usePanelFocus';
 import { useDragReorder } from '../hooks/useDragReorder';
@@ -22,11 +24,6 @@ import { cn } from '../utils/cn';
 import './SessionList.css';
 
 const DOUBLE_CLICK_GUARD_MS = 500;
-
-const AGENT_OPTIONS: { value: SessionAgent; label: string }[] = [
-  { value: 'opencode', label: 'OpenCode' },
-  { value: 'copilot', label: 'Copilot CLI' },
-];
 
 export interface SessionListHandle {
   focus: () => void;
@@ -64,10 +61,7 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
   const rootRef = useRef<HTMLElement>(null);
   const activeItemRef = useRef<HTMLLIElement>(null);
   const [pendingDestroyId, setPendingDestroyId] = useState<string | null>(null);
-  const [agent, setAgent] = useState<SessionAgent>('opencode');
-  const [agentOpen, setAgentOpen] = useState(false);
-  const agentRef = useRef<HTMLDivElement>(null);
-  useDismiss(agentRef, agentOpen, () => setAgentOpen(false));
+  const agent = useSessionStore((state) => state.newSessionAgent);
   const [actionError, setActionError] = useState<string | null>(null);
   const [destroyAllPending, setDestroyAllPending] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ sessionId: string; x: number; y: number } | null>(null);
@@ -266,49 +260,7 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
   return (
     <aside className="session-list" ref={rootRef} tabIndex={-1}>
       <div className="session-list__new">
-        <div className="session-list__agent" ref={agentRef}>
-          <button
-            className="btn session-list__agent-btn"
-            title="Agent for new sessions. Each DAD session stays bound to its original conversation."
-            aria-haspopup="listbox"
-            aria-expanded={agentOpen}
-            onClick={() => setAgentOpen((v) => !v)}
-          >
-            <span className="session-list__agent-label">
-              {AGENT_OPTIONS.map((option) => (
-                <span
-                  key={option.value}
-                  className={cn(
-                    'session-list__agent-option',
-                    option.value !== agent && 'session-list__agent-option--sizer',
-                  )}
-                  aria-hidden={option.value !== agent}
-                >
-                  {option.label}
-                </span>
-              ))}
-            </span>
-            <span>▾</span>
-          </button>
-          {agentOpen && (
-            <Dropdown className="session-list__agent-menu">
-              <DropdownSection label="AGENT HARNESS">
-                {AGENT_OPTIONS.map((option) => (
-                  <DropdownItem
-                    key={option.value}
-                    check={option.value === agent ? '✓' : ''}
-                    onClick={() => {
-                      setAgent(option.value);
-                      setAgentOpen(false);
-                    }}
-                  >
-                    {option.label}
-                  </DropdownItem>
-                ))}
-              </DropdownSection>
-            </Dropdown>
-          )}
-        </div>
+        <SessionAgentPicker />
         <div className="session-list__new-group" ref={dropdownRef}>
           <button
             className={cn(
@@ -316,7 +268,7 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
               highlightedIndex === -1 && 'session-list__new-btn--highlighted',
             )}
             onClick={() => { void handleCreate(defaultWorkDir); }}
-            title={`New ${AGENT_OPTIONS.find((option) => option.value === agent)?.label} session in ${defaultWorkDir}`}
+            title={`New ${agent === 'opencode' ? 'OpenCode' : 'Copilot CLI'} session in ${defaultWorkDir}`}
           >
             + NEW SESSION
           </button>
@@ -567,7 +519,10 @@ export default forwardRef<SessionListHandle, Props>(function SessionList({
           y={prMenu.y}
           url={prMenu.pr.url}
           extraItems={prMenu.pr.status === 'linked'
-            ? [{ label: 'Unlink', onClick: () => void useSessionPrStore.getState().dismiss(prMenu.pr.sessionId, prMenu.pr.prId) }]
+            ? [
+              { label: 'Paste into agent prompt', onClick: () => useAgentHandoffStore.getState().paste(prMenu.pr.sessionId, prMenu.pr) },
+              { label: 'Unlink', onClick: () => void useSessionPrStore.getState().dismiss(prMenu.pr.sessionId, prMenu.pr.prId) },
+            ]
             : []}
           onClose={() => setPrMenu(null)}
         />

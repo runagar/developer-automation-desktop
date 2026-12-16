@@ -112,6 +112,8 @@ export interface IpcApi {
   ptyDetach: (panelInstanceId: string) => Promise<void>;
   ptyWritePanel: (panelInstanceId: string, data: string) => void;
   ptyResizePanel: (panelInstanceId: string, cols: number, rows: number) => Promise<void>;
+  ptyPreparePrPaste: (request: PrPasteRequest) => Promise<PrPastePreparation>;
+  ptyPastePrReference: (request: PrPasteRequest, token: string) => Promise<PrPasteResult>;
 
   // Shell (tmux-backed, panel-instance-aware)
   shellAttach: (sessionId: string, panelInstanceId: string, workingDir: string, cols?: number, rows?: number) => Promise<void>;
@@ -227,7 +229,7 @@ export interface IpcApi {
   // Session pull requests (GIT7)
   sessionPrsList: () => Promise<SessionPr[]>;
   sessionPrsLookup: (sessionIds?: string[]) => Promise<void>;
-  sessionPrsLink: (sessionId: string, candidate: PrCandidate) => Promise<void>;
+  sessionPrsLink: (sessionId: string, candidate: SessionPrLinkInput) => Promise<void>;
   sessionPrsConfirm: (sessionId: string, prId: string) => Promise<void>;
   sessionPrsDismiss: (sessionId: string, prId: string) => Promise<void>;
   sessionPrsBranches: (sessionId: string) => Promise<string[]>;
@@ -537,6 +539,7 @@ export interface PrListItem {
   mergeable: PrMergeableState;
   mergeState: PrMergeStateStatus;
   checks: PrCheckState;
+  createdAt: string;
   updatedAt: string;
   reviewers: PrReviewer[];
 }
@@ -582,6 +585,9 @@ export interface PrCandidate {
   updatedAt: string;
 }
 
+export type SessionPrLinkInput = Pick<PrCandidate,
+  'id' | 'owner' | 'repo' | 'number' | 'title' | 'state' | 'isDraft' | 'createdAt'>;
+
 export type PrCandidateResult =
   | { kind: 'found'; nameWithOwner: string; candidates: PrCandidate[]; truncated: boolean }
   | { kind: 'not-found'; nameWithOwner: string };
@@ -611,6 +617,21 @@ export interface PrRef {
   repo: string;
   number: number;
 }
+
+export interface PrPasteRequest {
+  sessionId: string;
+  panelId: string;
+  ref: PrRef;
+  intent: 'automatic' | 'explicit';
+}
+
+export type PrPastePreparation =
+  | { kind: 'ready'; token: string }
+  | { kind: 'blocked'; reason: string; retryable: boolean };
+
+export type PrPasteResult =
+  | { kind: 'pasted' }
+  | { kind: 'blocked' | 'uncertain'; reason: string };
 
 export interface PrLabel {
   name: string;

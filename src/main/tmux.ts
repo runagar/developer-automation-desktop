@@ -572,6 +572,37 @@ export async function capturePane(name: string): Promise<string> {
   }
 }
 
+export interface AgentPromptSnapshot {
+  content: string;
+  cursorX: number;
+  cursorY: number;
+  cursorVisible: boolean;
+  inMode: boolean;
+  alternate: boolean;
+  active: boolean;
+  dead: boolean;
+  command: string;
+}
+
+export async function inspectAgentPrompt(sessionId: string, agent: SessionAgent): Promise<AgentPromptSnapshot> {
+  const name = tmuxSessionName(sessionId);
+  const target = agent === 'opencode' ? `${name}:${OPENCODE_AGENT}` : name;
+  const format = '#{cursor_x}\t#{cursor_y}\t#{cursor_flag}\t#{pane_in_mode}\t#{alternate_on}\t#{pane_active}\t#{window_active}\t#{pane_dead}\t#{pane_current_command}';
+  const raw = await execTmux([
+    'capture-pane', '-p', '-t', target, ';', 'display-message', '-p', '-t', target, format,
+  ]);
+  const lines = raw.trimEnd().split('\n');
+  const fields = lines.pop()?.split('\t') ?? [];
+  if (fields.length !== 9 || !/^\d+$/.test(fields[0]) || !/^\d+$/.test(fields[1])) {
+    throw new Error('Could not inspect the agent input destination');
+  }
+  return {
+    content: lines.join('\n'), cursorX: Number(fields[0]), cursorY: Number(fields[1]),
+    cursorVisible: fields[2] === '1', inMode: fields[3] !== '0', alternate: fields[4] === '1',
+    active: fields[5] === '1' && fields[6] === '1', dead: fields[7] !== '0', command: fields[8],
+  };
+}
+
 /**
  * Query tmux session metadata.
  * Returns last activity epoch (seconds) and number of attached clients.
